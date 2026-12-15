@@ -1,6 +1,5 @@
 import streamlit as st
 import pandas as pd
-import numpy as np
 import math
 import json
 import io
@@ -14,8 +13,8 @@ except Exception:
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus import (
     SimpleDocTemplate,
     Paragraph,
@@ -55,7 +54,8 @@ def init_state():
         "bbs_data": [],
         "boq_data": {},
         "report_data": {},
-        "drawing_data": {}
+        "drawing_data": {},
+        "detailing_data": {}
     }
 
     for key, value in defaults.items():
@@ -72,7 +72,13 @@ init_state()
 # ============================================================
 
 def bar_area(d):
+
     return math.pi * d * d / 4.0
+
+
+def bar_weight(d):
+
+    return d * d / 162.0
 
 
 def select_bars(
@@ -87,24 +93,219 @@ def select_bars(
             provided = n * bar_area(d)
 
             if provided >= ast_required:
+
                 return n, d, provided
 
     return 40, 32, 40 * bar_area(32)
 
 
-def save_json(data, filename):
+def add_text(
+    msp,
+    text,
+    x,
+    y,
+    height=100,
+    layer="TEXT"
+):
 
-    return st.download_button(
-        "⬇️ Download JSON",
-        json.dumps(
-            data,
-            indent=2,
-            default=str
-        ),
-        file_name=filename,
-        mime="application/json"
+    entity = msp.add_text(
+        str(text),
+        dxfattribs={
+            "layer": layer,
+            "height": height
+        }
     )
 
+    try:
+        entity.set_placement(
+            (x, y)
+        )
+    except Exception:
+        pass
+
+    return entity
+
+
+def add_line(
+    msp,
+    x1,
+    y1,
+    x2,
+    y2,
+    layer="TEXT"
+):
+
+    return msp.add_line(
+        (x1, y1),
+        (x2, y2),
+        dxfattribs={
+            "layer": layer
+        }
+    )
+
+
+def add_rect(
+    msp,
+    x,
+    y,
+    w,
+    h,
+    layer="TEXT"
+):
+
+    add_line(
+        msp,
+        x,
+        y,
+        x + w,
+        y,
+        layer
+    )
+
+    add_line(
+        msp,
+        x + w,
+        y,
+        x + w,
+        y + h,
+        layer
+    )
+
+    add_line(
+        msp,
+        x + w,
+        y + h,
+        x,
+        y + h,
+        layer
+    )
+
+    add_line(
+        msp,
+        x,
+        y + h,
+        x,
+        y,
+        layer
+    )
+
+
+def add_circle(
+    msp,
+    x,
+    y,
+    radius,
+    layer="REINFORCEMENT"
+):
+
+    return msp.add_circle(
+        (x, y),
+        radius,
+        dxfattribs={
+            "layer": layer
+        }
+    )
+
+
+def add_dimension_horizontal(
+    msp,
+    x1,
+    x2,
+    y,
+    offset,
+    text
+):
+
+    yy = y + offset
+
+    add_line(
+        msp,
+        x1,
+        y,
+        x1,
+        yy,
+        "DIMENSION"
+    )
+
+    add_line(
+        msp,
+        x2,
+        y,
+        x2,
+        yy,
+        "DIMENSION"
+    )
+
+    add_line(
+        msp,
+        x1,
+        yy,
+        x2,
+        yy,
+        "DIMENSION"
+    )
+
+    add_text(
+        msp,
+        text,
+        (x1 + x2) / 2,
+        yy + 100,
+        90,
+        "DIMENSION"
+    )
+
+
+def add_dimension_vertical(
+    msp,
+    x,
+    y1,
+    y2,
+    offset,
+    text
+):
+
+    xx = x + offset
+
+    add_line(
+        msp,
+        x,
+        y1,
+        xx,
+        y1,
+        "DIMENSION"
+    )
+
+    add_line(
+        msp,
+        x,
+        y2,
+        xx,
+        y2,
+        "DIMENSION"
+    )
+
+    add_line(
+        msp,
+        xx,
+        y1,
+        xx,
+        y2,
+        "DIMENSION"
+    )
+
+    add_text(
+        msp,
+        text,
+        xx + 100,
+        (y1 + y2) / 2,
+        90,
+        "DIMENSION"
+    )
+
+
+# ============================================================
+# PDF
+# ============================================================
 
 def make_pdf_table(data):
 
@@ -136,22 +337,10 @@ def make_pdf_table(data):
                     colors.grey
                 ),
                 (
-                    "FONTNAME",
-                    (0, 0),
-                    (-1, 0),
-                    "Helvetica-Bold"
-                ),
-                (
                     "FONTSIZE",
                     (0, 0),
                     (-1, -1),
                     7
-                ),
-                (
-                    "VALIGN",
-                    (0, 0),
-                    (-1, -1),
-                    "TOP"
                 )
             ]
         )
@@ -160,15 +349,11 @@ def make_pdf_table(data):
     return table
 
 
-# ============================================================
-# PDF REPORT
-# ============================================================
-
 def build_report_pdf(report):
 
     buffer = io.BytesIO()
 
-    document = SimpleDocTemplate(
+    doc = SimpleDocTemplate(
         buffer,
         pagesize=A4,
         rightMargin=28,
@@ -179,27 +364,17 @@ def build_report_pdf(report):
 
     styles = getSampleStyleSheet()
 
-    title_style = ParagraphStyle(
-        "ReportTitle",
+    title = ParagraphStyle(
+        "TitleCustom",
         parent=styles["Title"],
         alignment=TA_CENTER,
-        fontSize=16,
-        leading=20
+        fontSize=16
     )
 
-    heading_style = ParagraphStyle(
-        "ReportHeading",
+    heading = ParagraphStyle(
+        "HeadingCustom",
         parent=styles["Heading2"],
-        fontSize=11,
-        spaceBefore=8,
-        spaceAfter=5
-    )
-
-    normal_style = ParagraphStyle(
-        "ReportNormal",
-        parent=styles["Normal"],
-        fontSize=8,
-        leading=10
+        fontSize=11
     )
 
     story = []
@@ -207,7 +382,7 @@ def build_report_pdf(report):
     story.append(
         Paragraph(
             "RAZA CONSULTANCY ASSOCIATES",
-            title_style
+            title
         )
     )
 
@@ -215,7 +390,7 @@ def build_report_pdf(report):
         Paragraph(
             "SHIVPUR VARANASI",
             ParagraphStyle(
-                "sub",
+                "Sub",
                 parent=styles["Normal"],
                 alignment=TA_CENTER,
                 fontSize=9
@@ -223,12 +398,12 @@ def build_report_pdf(report):
         )
     )
 
-    story.append(Spacer(1, 8))
+    story.append(Spacer(1, 10))
 
     story.append(
         Paragraph(
-            "FINAL STRUCTURAL DESIGN REPORT",
-            heading_style
+            "STRUCTURAL DESIGN REPORT",
+            heading
         )
     )
 
@@ -237,13 +412,15 @@ def build_report_pdf(report):
         story.append(
             Paragraph(
                 str(section),
-                heading_style
+                heading
             )
         )
 
-        if isinstance(content, dict):
+        rows = [
+            ["Parameter", "Value"]
+        ]
 
-            rows = [["Parameter", "Value"]]
+        if isinstance(content, dict):
 
             for key, value in content.items():
 
@@ -256,44 +433,36 @@ def build_report_pdf(report):
 
         elif isinstance(content, list):
 
-            if content and isinstance(
-                content[0],
-                dict
-            ):
+            for item in content:
 
-                keys = list(
-                    content[0].keys()
-                )
+                if isinstance(item, dict):
 
-                rows = [keys]
+                    for key, value in item.items():
 
-                for item in content:
+                        rows.append(
+                            [
+                                str(key),
+                                str(value)
+                            ]
+                        )
+
+                else:
 
                     rows.append(
                         [
-                            str(
-                                item.get(
-                                    key,
-                                    ""
-                                )
-                            )
-                            for key in keys
+                            "Item",
+                            str(item)
                         ]
                     )
 
-            else:
-
-                rows = [
-                    ["Item", "Value"],
-                    ["Information", str(content)]
-                ]
-
         else:
 
-            rows = [
-                ["Item", "Value"],
-                ["Information", str(content)]
-            ]
+            rows.append(
+                [
+                    "Information",
+                    str(content)
+                ]
+            )
 
         story.append(
             make_pdf_table(rows)
@@ -306,205 +475,34 @@ def build_report_pdf(report):
     story.append(
         Paragraph(
             "DISCLAIMER: Automated preliminary engineering "
-            "output. Final structural design, detailing, "
-            "geotechnical verification and construction issue "
-            "shall be approved by the responsible qualified "
-            "structural engineer.",
-            normal_style
+            "output. Final structural design and construction "
+            "issue drawings require qualified structural "
+            "engineer verification and approval.",
+            styles["Normal"]
         )
     )
 
-    document.build(story)
+    doc.build(story)
 
     return buffer.getvalue()
 
 
 # ============================================================
-# DXF HELPERS
+# BUILD 17 DETAILING ENGINE
 # ============================================================
 
-def add_text(
-    msp,
-    text,
-    x,
-    y,
-    height=150,
-    layer="TEXT"
-):
-
-    msp.add_text(
-        str(text),
-        dxfattribs={
-            "layer": layer,
-            "height": height
-        }
-    ).set_placement(
-        (x, y)
-    )
-
-
-def add_line(
-    msp,
-    x1,
-    y1,
-    x2,
-    y2,
-    layer="GRID"
-):
-
-    msp.add_line(
-        (x1, y1),
-        (x2, y2),
-        dxfattribs={
-            "layer": layer
-        }
-    )
-
-
-def add_rect(
-    msp,
-    x,
-    y,
-    w,
-    h,
-    layer="COLUMN"
-):
-
-    add_line(
-        msp,
-        x,
-        y,
-        x + w,
-        y,
-        layer
-    )
-
-    add_line(
-        msp,
-        x + w,
-        y,
-        x + w,
-        y + h,
-        layer
-    )
-
-    add_line(
-        msp,
-        x + w,
-        y + h,
-        x,
-        y + h,
-        layer
-    )
-
-    add_line(
-        msp,
-        x,
-        y + h,
-        x,
-        y,
-        layer
-    )
-
-
-def add_dimension(
-    msp,
-    x1,
-    y1,
-    x2,
-    y2,
-    offset=500,
-    layer="DIMENSION"
-):
-
-    if abs(y2 - y1) < 0.001:
-
-        yy = y1 + offset
-
-        add_line(
-            msp,
-            x1,
-            y1,
-            x1,
-            yy,
-            layer
-        )
-
-        add_line(
-            msp,
-            x2,
-            y2,
-            x2,
-            yy,
-            layer
-        )
-
-        add_line(
-            msp,
-            x1,
-            yy,
-            x2,
-            yy,
-            layer
-        )
-
-        add_text(
-            msp,
-            f"{abs(x2-x1)/1000:.2f} m",
-            (x1+x2)/2,
-            yy + 120,
-            100,
-            layer
-        )
-
-    elif abs(x2 - x1) < 0.001:
-
-        xx = x1 + offset
-
-        add_line(
-            msp,
-            x1,
-            y1,
-            xx,
-            y1,
-            layer
-        )
-
-        add_line(
-            msp,
-            x2,
-            y2,
-            xx,
-            y2,
-            layer
-        )
-
-        add_line(
-            msp,
-            xx,
-            y1,
-            xx,
-            y2,
-            layer
-        )
-
-        add_text(
-            msp,
-            f"{abs(y2-y1)/1000:.2f} m",
-            xx + 100,
-            (y1+y2)/2,
-            100,
-            layer
-        )
-
-
-def create_dxf(
+def create_detailing_dxf(
     project,
     model,
-    drawing_options
+    beam,
+    slab,
+    column,
+    foundation,
+    options
 ):
 
     if not DXF_AVAILABLE:
+
         raise RuntimeError(
             "ezdxf is not installed."
         )
@@ -520,12 +518,14 @@ def create_dxf(
     # --------------------------------------------------------
 
     layers = [
+
         "GRID",
         "COLUMN",
         "BEAM",
         "SLAB",
         "FOUNDATION",
         "REINFORCEMENT",
+        "STIRRUP",
         "DIMENSION",
         "TEXT",
         "SECTION",
@@ -535,6 +535,7 @@ def create_dxf(
         "CENTERLINE",
         "STRUCTURAL-NOTES",
         "BBS",
+        "SCHEDULE",
         "TITLEBLOCK"
     ]
 
@@ -547,54 +548,6 @@ def create_dxf(
             )
 
     # --------------------------------------------------------
-    # MODEL SETTINGS
-    # --------------------------------------------------------
-
-    nodes = model.get(
-        "nodes",
-        []
-    )
-
-    columns = model.get(
-        "columns",
-        []
-    )
-
-    beams = model.get(
-        "beams",
-        []
-    )
-
-    slabs = model.get(
-        "slabs",
-        []
-    )
-
-    if not nodes:
-
-        raise RuntimeError(
-            "Structural model not available. "
-            "Create Structural Model first."
-        )
-
-    # --------------------------------------------------------
-    # COORDINATE SYSTEM
-    # Convert m to mm
-    # --------------------------------------------------------
-
-    node_map = {}
-
-    for node in nodes:
-
-        node_map[
-            node["id"]
-        ] = (
-            node["x"] * 1000,
-            node["y"] * 1000,
-            node["z"] * 1000
-        )
-
-    # --------------------------------------------------------
     # TITLE
     # --------------------------------------------------------
 
@@ -602,7 +555,7 @@ def create_dxf(
         msp,
         "RAZA CONSULTANCY ASSOCIATES",
         0,
-        -3500,
+        12500,
         300,
         "TITLEBLOCK"
     )
@@ -611,17 +564,17 @@ def create_dxf(
         msp,
         "SHIVPUR VARANASI",
         0,
-        -3900,
+        12100,
         180,
         "TITLEBLOCK"
     )
 
     add_text(
         msp,
-        "STRUCTURAL DRAWING - AUTO GENERATED",
+        "REINFORCEMENT DETAILING DRAWING",
         0,
-        -4200,
-        180,
+        11800,
+        220,
         "TITLEBLOCK"
     )
 
@@ -632,510 +585,1048 @@ def create_dxf(
             "STRUCTURAL PROJECT"
         ),
         0,
-        -4500,
+        11500,
         150,
         "TITLEBLOCK"
     )
 
-    # --------------------------------------------------------
-    # GRID
-    # --------------------------------------------------------
+    # ========================================================
+    # BEAM DETAIL
+    # ========================================================
 
-    unique_x = sorted(
-        list(
-            set(
-                round(
-                    n["x"] * 1000,
-                    3
-                )
-                for n in nodes
-            )
+    bx = 0
+    by = 7500
+
+    b_width = float(
+        beam.get(
+            "Beam Width",
+            230
         )
     )
 
-    unique_y = sorted(
-        list(
-            set(
-                round(
-                    n["y"] * 1000,
-                    3
-                )
-                for n in nodes
-            )
+    b_depth = float(
+        beam.get(
+            "Beam Depth",
+            450
         )
     )
 
-    if drawing_options.get(
-        "grid",
+    beam_span = float(
+        beam.get(
+            "Span",
+            4000
+        )
+    )
+
+    cover = float(
+        beam.get(
+            "Cover",
+            30
+        )
+    )
+
+    main_dia = float(
+        beam.get(
+            "Main Bar Dia",
+            16
+        )
+    )
+
+    main_qty = int(
+        beam.get(
+            "Main Bar Qty",
+            4
+        )
+    )
+
+    stirrup_dia = float(
+        beam.get(
+            "Stirrup Dia",
+            8
+        )
+    )
+
+    stirrup_spacing = float(
+        beam.get(
+            "Stirrup Spacing",
+            150
+        )
+    )
+
+    if options.get(
+        "beam",
         True
     ):
 
-        for i, x in enumerate(
-            unique_x
-        ):
+        add_text(
+            msp,
+            "BEAM REINFORCEMENT DETAIL",
+            bx,
+            by + 1000,
+            160,
+            "TITLEBLOCK"
+        )
 
-            add_line(
-                msp,
-                x,
-                unique_y[0],
-                x,
-                unique_y[-1],
-                "GRID"
-            )
+        add_rect(
+            msp,
+            bx,
+            by,
+            beam_span,
+            b_depth,
+            "BEAM"
+        )
 
-            add_text(
-                msp,
-                chr(
-                    65 + i
-                ),
-                x,
-                unique_y[-1] + 600,
-                150,
-                "GRID"
-            )
-
-        for j, y in enumerate(
-            unique_y
-        ):
-
-            add_line(
-                msp,
-                unique_x[0],
-                y,
-                unique_x[-1],
-                y,
-                "GRID"
-            )
-
-            add_text(
-                msp,
-                str(j + 1),
-                unique_x[0] - 600,
-                y,
-                150,
-                "GRID"
-            )
+        # Bottom bars
 
         for i in range(
-            len(unique_x) - 1
+            min(main_qty, 6)
         ):
 
-            add_dimension(
-                msp,
-                unique_x[i],
-                unique_y[0],
-                unique_x[i + 1],
-                unique_y[0],
-                -500,
-                "DIMENSION"
+            xx = (
+                bx +
+                cover +
+                80 +
+                i *
+                (
+                    (
+                        beam_span -
+                        2 * cover -
+                        160
+                    )
+                    /
+                    max(
+                        min(
+                            main_qty,
+                            6
+                        ) - 1,
+                        1
+                    )
+                )
             )
 
-        for j in range(
-            len(unique_y) - 1
+            add_line(
+                msp,
+                xx,
+                by + cover,
+                xx + 80,
+                by + cover,
+                "REINFORCEMENT"
+            )
+
+        # Top bars
+
+        top_qty = max(
+            2,
+            min(
+                main_qty,
+                4
+            )
+        )
+
+        for i in range(
+            top_qty
         ):
 
-            add_dimension(
-                msp,
-                unique_x[0],
-                unique_y[j],
-                unique_x[0],
-                unique_y[j + 1],
-                -500,
-                "DIMENSION"
+            xx = (
+                bx +
+                cover +
+                80 +
+                i *
+                (
+                    (
+                        beam_span -
+                        2 * cover -
+                        160
+                    )
+                    /
+                    max(
+                        top_qty - 1,
+                        1
+                    )
+                )
             )
 
-    # --------------------------------------------------------
-    # COLUMN LAYOUT
-    # --------------------------------------------------------
+            add_line(
+                msp,
+                xx,
+                by + b_depth - cover,
+                xx + 80,
+                by + b_depth - cover,
+                "REINFORCEMENT"
+            )
 
-    if drawing_options.get(
-        "columns",
+        # Stirrups
+
+        stirrup_count = max(
+            2,
+            int(
+                beam_span /
+                stirrup_spacing
+            )
+        )
+
+        for i in range(
+            stirrup_count + 1
+        ):
+
+            xx = (
+                bx +
+                cover +
+                i *
+                (
+                    (
+                        beam_span -
+                        2 * cover
+                    )
+                    /
+                    max(
+                        stirrup_count,
+                        1
+                    )
+                )
+            )
+
+            add_rect(
+                msp,
+                xx - 15,
+                by + cover,
+                30,
+                b_depth - 2 * cover,
+                "STIRRUP"
+            )
+
+        add_dimension_horizontal(
+            msp,
+            bx,
+            bx + beam_span,
+            by,
+            -500,
+            f"{beam_span:.0f} mm"
+        )
+
+        add_dimension_vertical(
+            msp,
+            bx,
+            by,
+            by + b_depth,
+            -500,
+            f"{b_depth:.0f} mm"
+        )
+
+        add_text(
+            msp,
+            f"B1: {b_width:.0f}x{b_depth:.0f}",
+            bx,
+            by - 900,
+            120,
+            "SCHEDULE"
+        )
+
+        add_text(
+            msp,
+            f"Bottom: {main_qty}-{main_dia:.0f}Ø",
+            bx,
+            by - 1200,
+            110,
+            "REINFORCEMENT"
+        )
+
+        add_text(
+            msp,
+            f"Top: {top_qty}-{main_dia:.0f}Ø",
+            bx,
+            by - 1450,
+            110,
+            "REINFORCEMENT"
+        )
+
+        add_text(
+            msp,
+            f"Stirrups: {stirrup_dia:.0f}Ø @ {stirrup_spacing:.0f} c/c",
+            bx,
+            by - 1700,
+            110,
+            "STIRRUP"
+        )
+
+    # ========================================================
+    # COLUMN DETAIL
+    # ========================================================
+
+    cx = 7500
+    cy = 7500
+
+    col_b = float(
+        column.get(
+            "Width",
+            300
+        )
+    )
+
+    col_d = float(
+        column.get(
+            "Depth",
+            450
+        )
+    )
+
+    col_bar_dia = float(
+        column.get(
+            "Bar Dia",
+            16
+        )
+    )
+
+    col_bar_qty = int(
+        column.get(
+            "Bar Qty",
+            8
+        )
+    )
+
+    tie_dia = float(
+        column.get(
+            "Tie Dia",
+            8
+        )
+    )
+
+    tie_spacing = float(
+        column.get(
+            "Tie Spacing",
+            150
+        )
+    )
+
+    if options.get(
+        "column",
         True
     ):
 
-        column_size = model.get(
-            "sizes",
-            {}
-        ).get(
-            "column",
+        add_text(
+            msp,
+            "COLUMN REINFORCEMENT DETAIL",
+            cx,
+            cy + 2500,
+            160,
+            "TITLEBLOCK"
+        )
+
+        add_rect(
+            msp,
+            cx,
+            cy,
+            col_b,
+            col_d,
+            "COLUMN"
+        )
+
+        # Corner bars
+
+        positions = [
+
             (
-                300,
-                450
+                cx + cover,
+                cy + cover
+            ),
+
+            (
+                cx + col_b - cover,
+                cy + cover
+            ),
+
+            (
+                cx + cover,
+                cy + col_d - cover
+            ),
+
+            (
+                cx + col_b - cover,
+                cy + col_d - cover
             )
-        )
+        ]
 
-        cb = float(
-            column_size[0]
-        )
+        for px, py in positions:
 
-        cd = float(
-            column_size[1]
-        )
+            add_circle(
+                msp,
+                px,
+                py,
+                col_bar_dia / 2,
+                "REINFORCEMENT"
+            )
 
-        for node in nodes:
+        # Intermediate bars
 
-            if node["level"] == 0:
+        if col_bar_qty > 4:
 
-                x = (
-                    node["x"] *
-                    1000 -
-                    cb / 2
+            remaining = col_bar_qty - 4
+
+            for i in range(
+                remaining
+            ):
+
+                px = (
+                    cx +
+                    cover +
+                    (
+                        i + 1
+                    ) *
+                    (
+                        col_b -
+                        2 * cover
+                    ) /
+                    (
+                        remaining + 1
+                    )
                 )
 
-                y = (
-                    node["y"] *
-                    1000 -
-                    cd / 2
-                )
-
-                add_rect(
+                add_circle(
                     msp,
-                    x,
-                    y,
-                    cb,
-                    cd,
-                    "COLUMN"
+                    px,
+                    cy + cover,
+                    col_bar_dia / 2,
+                    "REINFORCEMENT"
                 )
 
-                add_text(
+                add_circle(
                     msp,
-                    f"C{node['id']}",
-                    x + cb / 2,
-                    y + cd + 100,
-                    100,
-                    "TEXT"
+                    px,
+                    cy + col_d - cover,
+                    col_bar_dia / 2,
+                    "REINFORCEMENT"
                 )
 
-    # --------------------------------------------------------
-    # BEAM LAYOUT
-    # --------------------------------------------------------
+        # Tie rectangle
 
-    if drawing_options.get(
-        "beams",
+        add_rect(
+            msp,
+            cx + cover,
+            cy + cover,
+            col_b - 2 * cover,
+            col_d - 2 * cover,
+            "STIRRUP"
+        )
+
+        add_dimension_horizontal(
+            msp,
+            cx,
+            cx + col_b,
+            cy,
+            -500,
+            f"{col_b:.0f} mm"
+        )
+
+        add_dimension_vertical(
+            msp,
+            cx,
+            cy,
+            cy + col_d,
+            -500,
+            f"{col_d:.0f} mm"
+        )
+
+        add_text(
+            msp,
+            f"C1: {col_b:.0f}x{col_d:.0f}",
+            cx,
+            cy - 900,
+            120,
+            "SCHEDULE"
+        )
+
+        add_text(
+            msp,
+            f"Longitudinal: {col_bar_qty}-{col_bar_dia:.0f}Ø",
+            cx,
+            cy - 1200,
+            110,
+            "REINFORCEMENT"
+        )
+
+        add_text(
+            msp,
+            f"Ties: {tie_dia:.0f}Ø @ {tie_spacing:.0f} c/c",
+            cx,
+            cy - 1450,
+            110,
+            "STIRRUP"
+        )
+
+    # ========================================================
+    # FOOTING DETAIL
+    # ========================================================
+
+    fx = 0
+    fy = 1500
+
+    footing_L = float(
+        foundation.get(
+            "Length",
+            2000
+        )
+    )
+
+    footing_B = float(
+        foundation.get(
+            "Width",
+            2000
+        )
+    )
+
+    footing_D = float(
+        foundation.get(
+            "Depth",
+            450
+        )
+    )
+
+    footing_bar_dia = float(
+        foundation.get(
+            "Bar Dia",
+            12
+        )
+    )
+
+    footing_spacing = float(
+        foundation.get(
+            "Spacing",
+            150
+        )
+    )
+
+    if options.get(
+        "footing",
         True
     ):
 
-        for beam in beams:
+        add_text(
+            msp,
+            "ISOLATED FOOTING REINFORCEMENT",
+            fx,
+            fy + footing_B + 1600,
+            160,
+            "TITLEBLOCK"
+        )
 
-            ni = node_map.get(
-                beam["i"]
+        add_rect(
+            msp,
+            fx,
+            fy,
+            footing_L,
+            footing_B,
+            "FOUNDATION"
+        )
+
+        # X reinforcement
+
+        count_x = max(
+            2,
+            int(
+                footing_B /
+                footing_spacing
+            )
+        )
+
+        for i in range(
+            count_x + 1
+        ):
+
+            yy = (
+                fy +
+                100 +
+                i *
+                (
+                    (
+                        footing_B -
+                        200
+                    )
+                    /
+                    max(
+                        count_x,
+                        1
+                    )
+                )
             )
 
-            nj = node_map.get(
-                beam["j"]
+            add_line(
+                msp,
+                fx + 100,
+                yy,
+                fx + footing_L - 100,
+                yy,
+                "REINFORCEMENT"
             )
 
-            if ni and nj:
+        # Y reinforcement
 
-                add_line(
-                    msp,
-                    ni[0],
-                    ni[1],
-                    nj[0],
-                    nj[1],
-                    "BEAM"
+        count_y = max(
+            2,
+            int(
+                footing_L /
+                footing_spacing
+            )
+        )
+
+        for i in range(
+            count_y + 1
+        ):
+
+            xx = (
+                fx +
+                100 +
+                i *
+                (
+                    (
+                        footing_L -
+                        200
+                    )
+                    /
+                    max(
+                        count_y,
+                        1
+                    )
                 )
+            )
 
-                midx = (
-                    ni[0] +
-                    nj[0]
-                ) / 2
+            add_line(
+                msp,
+                xx,
+                fy + 100,
+                xx,
+                fy + footing_B - 100,
+                "REINFORCEMENT"
+            )
 
-                midy = (
-                    ni[1] +
-                    nj[1]
-                ) / 2
+        # Column at center
 
-                add_text(
-                    msp,
-                    f"B{beam['id']}",
-                    midx,
-                    midy + 80,
-                    80,
-                    "TEXT"
-                )
+        add_rect(
+            msp,
+            fx +
+            footing_L / 2 -
+            150,
+            fy +
+            footing_B / 2 -
+            150,
+            300,
+            300,
+            "COLUMN"
+        )
 
-    # --------------------------------------------------------
-    # SLAB PANELS
-    # --------------------------------------------------------
+        add_dimension_horizontal(
+            msp,
+            fx,
+            fx + footing_L,
+            fy,
+            -500,
+            f"{footing_L:.0f} mm"
+        )
 
-    if drawing_options.get(
-        "slabs",
+        add_dimension_vertical(
+            msp,
+            fx,
+            fy,
+            fy + footing_B,
+            -500,
+            f"{footing_B:.0f} mm"
+        )
+
+        add_text(
+            msp,
+            f"F1: {footing_L:.0f}x{footing_B:.0f}x{footing_D:.0f}",
+            fx,
+            fy - 900,
+            120,
+            "SCHEDULE"
+        )
+
+        add_text(
+            msp,
+            f"Bottom: {footing_bar_dia:.0f}Ø @ {footing_spacing:.0f} c/c BOTH WAYS",
+            fx,
+            fy - 1200,
+            110,
+            "REINFORCEMENT"
+        )
+
+    # ========================================================
+    # SLAB DETAIL
+    # ========================================================
+
+    sx = 7500
+    sy = 1500
+
+    slab_Lx = float(
+        slab.get(
+            "Lx",
+            4000
+        )
+    )
+
+    slab_Ly = float(
+        slab.get(
+            "Ly",
+            5000
+        )
+    )
+
+    slab_t = float(
+        slab.get(
+            "Thickness",
+            125
+        )
+    )
+
+    slab_bar = float(
+        slab.get(
+            "Bar Dia",
+            10
+        )
+    )
+
+    slab_spacing = float(
+        slab.get(
+            "Spacing",
+            150
+        )
+    )
+
+    if options.get(
+        "slab",
         True
     ):
 
-        for slab in slabs:
+        add_text(
+            msp,
+            "SLAB REINFORCEMENT LAYOUT",
+            sx,
+            sy + slab_Ly + 1200,
+            160,
+            "TITLEBLOCK"
+        )
 
-            x1 = slab["x1"] * 1000
-            x2 = slab["x2"] * 1000
-            y1 = slab["y1"] * 1000
-            y2 = slab["y2"] * 1000
+        add_rect(
+            msp,
+            sx,
+            sy,
+            slab_Lx,
+            slab_Ly,
+            "SLAB"
+        )
 
-            add_line(
-                msp,
-                x1,
-                y1,
-                x2,
-                y1,
-                "SLAB"
+        # Main reinforcement
+
+        count = max(
+            2,
+            int(
+                slab_Ly /
+                slab_spacing
+            )
+        )
+
+        for i in range(
+            count + 1
+        ):
+
+            yy = (
+                sy +
+                i *
+                (
+                    slab_Ly /
+                    max(
+                        count,
+                        1
+                    )
+                )
             )
 
             add_line(
                 msp,
-                x2,
-                y1,
-                x2,
-                y2,
-                "SLAB"
+                sx + 80,
+                yy,
+                sx + slab_Lx - 80,
+                yy,
+                "REINFORCEMENT"
+            )
+
+        # Distribution
+
+        count_y = max(
+            2,
+            int(
+                slab_Lx /
+                slab_spacing
+            )
+        )
+
+        for i in range(
+            count_y + 1
+        ):
+
+            xx = (
+                sx +
+                i *
+                (
+                    slab_Lx /
+                    max(
+                        count_y,
+                        1
+                    )
+                )
             )
 
             add_line(
                 msp,
-                x2,
-                y2,
-                x1,
-                y2,
-                "SLAB"
+                xx,
+                sy + 80,
+                xx,
+                sy + slab_Ly - 80,
+                "REINFORCEMENT"
             )
 
-            add_line(
-                msp,
-                x1,
-                y2,
-                x1,
-                y1,
-                "SLAB"
+        add_dimension_horizontal(
+            msp,
+            sx,
+            sx + slab_Lx,
+            sy,
+            -500,
+            f"{slab_Lx:.0f} mm"
+        )
+
+        add_dimension_vertical(
+            msp,
+            sx,
+            sy,
+            sy + slab_Ly,
+            -500,
+            f"{slab_Ly:.0f} mm"
+        )
+
+        add_text(
+            msp,
+            f"SLAB t = {slab_t:.0f} mm",
+            sx,
+            sy - 900,
+            120,
+            "SCHEDULE"
+        )
+
+        add_text(
+            msp,
+            f"Main: {slab_bar:.0f}Ø @ {slab_spacing:.0f} c/c",
+            sx,
+            sy - 1200,
+            110,
+            "REINFORCEMENT"
+        )
+
+        add_text(
+            msp,
+            f"Distribution: {slab_bar:.0f}Ø @ {slab_spacing:.0f} c/c",
+            sx,
+            sy - 1450,
+            110,
+            "REINFORCEMENT"
+        )
+
+    # ========================================================
+    # BBS / BAR MARKS
+    # ========================================================
+
+    if options.get(
+        "bbs",
+        True
+    ):
+
+        bx = 11500
+        by = 7500
+
+        add_text(
+            msp,
+            "BAR BENDING / BAR MARK SUMMARY",
+            bx,
+            by + 1800,
+            160,
+            "TITLEBLOCK"
+        )
+
+        rows = [
+
+            (
+                "B1",
+                "Beam Bottom",
+                main_qty,
+                main_dia,
+                beam_span
+            ),
+
+            (
+                "B2",
+                "Beam Stirrups",
+                int(
+                    beam_span /
+                    max(
+                        stirrup_spacing,
+                        1
+                    )
+                ) + 1,
+                stirrup_dia,
+                (
+                    2 *
+                    (
+                        b_width +
+                        b_depth
+                    )
+                )
+            ),
+
+            (
+                "C1",
+                "Column Bars",
+                col_bar_qty,
+                col_bar_dia,
+                3000
+            ),
+
+            (
+                "C2",
+                "Column Ties",
+                20,
+                tie_dia,
+                1400
+            ),
+
+            (
+                "F1",
+                "Footing Bars X",
+                count_x,
+                footing_bar_dia,
+                footing_L
+            ),
+
+            (
+                "F2",
+                "Footing Bars Y",
+                count_y,
+                footing_bar_dia,
+                footing_B
+            ),
+
+            (
+                "S1",
+                "Slab Main",
+                count,
+                slab_bar,
+                slab_Lx
             )
+        ]
+
+        y = by + 1300
+
+        headers = [
+            "MARK",
+            "DESCRIPTION",
+            "QTY",
+            "DIA",
+            "LENGTH"
+        ]
+
+        for i, header in enumerate(
+            headers
+        ):
 
             add_text(
                 msp,
-                f"S{slab['id']}",
-                (x1+x2)/2,
-                (y1+y2)/2,
-                80,
-                "TEXT"
+                header,
+                bx + i * 900,
+                y,
+                100,
+                "SCHEDULE"
             )
 
-    # --------------------------------------------------------
-    # FOUNDATION LAYOUT
-    # --------------------------------------------------------
+        y -= 300
 
-    if drawing_options.get(
-        "foundation",
-        True
-    ):
+        for row in rows:
 
-        footing = st.session_state.get(
-            "foundation_design",
-            {}
-        )
-
-        provided_area = footing.get(
-            "Provided Area",
-            4.0
-        )
-
-        side = math.sqrt(
-            max(
-                float(
-                    provided_area
-                ),
-                1.0
-            )
-        ) * 1000
-
-        for node in nodes:
-
-            if node["level"] == 0:
-
-                x = (
-                    node["x"] *
-                    1000 -
-                    side / 2
-                )
-
-                y = (
-                    node["y"] *
-                    1000 -
-                    side / 2
-                )
-
-                add_rect(
-                    msp,
-                    x,
-                    y,
-                    side,
-                    side,
-                    "FOUNDATION"
-                )
+            for i, value in enumerate(
+                row
+            ):
 
                 add_text(
                     msp,
-                    f"F{node['id']}",
-                    x,
-                    y - 150,
-                    100,
-                    "TEXT"
+                    value,
+                    bx + i * 900,
+                    y,
+                    90,
+                    "BBS"
                 )
 
-    # --------------------------------------------------------
-    # STRUCTURAL NOTES
-    # --------------------------------------------------------
+            y -= 250
 
-    notes_x = (
-        max(unique_x) +
-        2500
-    )
+    # ========================================================
+    # GENERAL NOTES
+    # ========================================================
 
-    notes_y = (
-        max(unique_y)
-    )
+    nx = 11500
+    ny = 3000
 
     notes = [
 
-        "STRUCTURAL NOTES",
+        "GENERAL REINFORCEMENT NOTES",
 
         "1. All dimensions are in mm unless noted.",
 
-        "2. Verify architectural dimensions before construction.",
+        "2. Reinforcement shown is automated preliminary detailing.",
 
-        "3. Concrete and reinforcement grades shall follow approved design.",
+        "3. Verify bar development length and anchorage.",
 
-        "4. Reinforcement detailing shall comply with applicable IS Codes.",
+        "4. Verify lap locations before construction.",
 
-        "5. Do not modify structural members without engineer approval.",
+        "5. Stirrups / ties shall have proper hooks and anchorage.",
 
-        "6. Final construction drawing requires structural engineer approval.",
+        "6. Clear cover shall comply with approved design.",
 
-        "7. Soil bearing capacity shall be confirmed by geotechnical investigation.",
+        "7. Reinforcement shall comply with IS 456 / IS 13920 as applicable.",
 
-        "8. Seismic and wind design shall be verified for project location.",
+        "8. Final detailing shall be checked by structural engineer.",
 
-        "9. This DXF is an automated preliminary drawing.",
+        "9. Do not scale drawing for construction dimensions.",
 
-        "10. RAZA CONSULTANCY ASSOCIATES — SHIVPUR VARANASI"
+        "10. Architecture and structural coordination is mandatory.",
+
+        "11. This drawing is not a construction issue drawing until approved."
     ]
 
-    if drawing_options.get(
-        "notes",
-        True
-    ):
-
-        for index, note in enumerate(
-            notes
-        ):
-
-            add_text(
-                msp,
-                note,
-                notes_x,
-                notes_y - index * 350,
-                110 if index else 160,
-                "STRUCTURAL-NOTES"
-            )
-
-    # --------------------------------------------------------
-    # SCHEDULES
-    # --------------------------------------------------------
-
-    schedule_x = notes_x
-    schedule_y = (
-        notes_y -
-        len(notes) * 350 -
-        500
-    )
-
-    if drawing_options.get(
-        "schedule",
-        True
+    for i, note in enumerate(
+        notes
     ):
 
         add_text(
             msp,
-            "COLUMN SCHEDULE",
-            schedule_x,
-            schedule_y,
-            160,
-            "TITLEBLOCK"
+            note,
+            nx,
+            ny - i * 300,
+            110 if i else 150,
+            "STRUCTURAL-NOTES"
         )
 
-        add_text(
-            msp,
-            "MARK    SIZE",
-            schedule_x,
-            schedule_y - 300,
-            120,
-            "TEXT"
-        )
+    # ========================================================
+    # SAVE
+    # ========================================================
 
-        col_size = model.get(
-            "sizes",
-            {}
-        ).get(
-            "column",
-            (
-                300,
-                450
-            )
-        )
-
-        add_text(
-            msp,
-            f"COLUMN    {col_size[0]}x{col_size[1]}",
-            schedule_x,
-            schedule_y - 550,
-            110,
-            "TEXT"
-        )
-
-        schedule_y -= 1100
-
-        add_text(
-            msp,
-            "BEAM SCHEDULE",
-            schedule_x,
-            schedule_y,
-            160,
-            "TITLEBLOCK"
-        )
-
-        beam_size = model.get(
-            "sizes",
-            {}
-        ).get(
-            "beam",
-            (
-                230,
-                450
-            )
-        )
-
-        add_text(
-            msp,
-            f"BEAM    {beam_size[0]}x{beam_size[1]}",
-            schedule_x,
-            schedule_y - 300,
-            110,
-            "TEXT"
-        )
-
-    # --------------------------------------------------------
-    # SAVE TO BYTES
-    # --------------------------------------------------------
-
-    output = io.StringIO()
+    stream = io.StringIO()
 
     doc.write(
-        output
+        stream
     )
 
-    return output.getvalue().encode(
+    return stream.getvalue().encode(
         "utf-8"
     )
 
 
 # ============================================================
-# TITLE
+# HEADER
 # ============================================================
 
 st.title(
@@ -1154,34 +1645,21 @@ st.caption(
 modules = [
 
     "🏠 Project",
-
     "🧱 Material Database",
-
     "⚖️ Load Engine",
-
     "🧩 Structural Model",
-
     "📐 Analysis Engine",
-
     "🟩 RCC Beam Design",
-
     "🟦 RCC Slab Design",
-
     "🟥 RCC Column Design",
-
     "⬛ Foundation Design",
-
     "🛡️ Safety & QC",
-
     "📏 Structural Drawings",
-
     "🧲 BBS & Reinforcement",
-
     "📦 BOQ & Quantity",
-
     "📑 Final Structural Report",
-
-    "🗂️ BUILD 16 — Auto DXF"
+    "🗂️ BUILD 16 — Auto DXF",
+    "🧲 BUILD 17 — Detailing DXF"
 ]
 
 module = st.sidebar.radio(
@@ -1200,7 +1678,7 @@ if module == "🏠 Project":
         "🏠 Project Input & Summary"
     )
 
-    project = st.session_state.project
+    p = st.session_state.project
 
     c1, c2 = st.columns(2)
 
@@ -1208,7 +1686,7 @@ if module == "🏠 Project":
 
         project_name = st.text_input(
             "Project Name",
-            project.get(
+            p.get(
                 "Project Name",
                 ""
             )
@@ -1216,7 +1694,7 @@ if module == "🏠 Project":
 
         client = st.text_input(
             "Client",
-            project.get(
+            p.get(
                 "Client",
                 ""
             )
@@ -1224,13 +1702,13 @@ if module == "🏠 Project":
 
         location = st.text_input(
             "Location",
-            project.get(
+            p.get(
                 "Location",
                 "Varanasi"
             )
         )
 
-        building_use = st.selectbox(
+        use = st.selectbox(
             "Building Use",
             [
                 "Residential",
@@ -1246,7 +1724,7 @@ if module == "🏠 Project":
             1,
             100,
             int(
-                project.get(
+                p.get(
                     "Number of Storeys",
                     2
                 )
@@ -1254,11 +1732,11 @@ if module == "🏠 Project":
         )
 
         floor_height = st.number_input(
-            "Typical Floor Height (m)",
+            "Floor Height (m)",
             2.0,
             10.0,
             float(
-                project.get(
+                p.get(
                     "Typical Floor Height",
                     3.0
                 )
@@ -1267,12 +1745,12 @@ if module == "🏠 Project":
 
     with c2:
 
-        building_height = st.number_input(
-            "Approx. Building Height (m)",
+        height = st.number_input(
+            "Building Height (m)",
             1.0,
             500.0,
             float(
-                project.get(
+                p.get(
                     "Approx. Building Height",
                     6.0
                 )
@@ -1280,7 +1758,7 @@ if module == "🏠 Project":
         )
 
         concrete = st.selectbox(
-            "Concrete Grade",
+            "Concrete",
             [
                 "M20",
                 "M25",
@@ -1293,7 +1771,7 @@ if module == "🏠 Project":
         )
 
         steel = st.selectbox(
-            "Reinforcement Grade",
+            "Steel",
             [
                 "Fe415",
                 "Fe415D",
@@ -1305,63 +1783,31 @@ if module == "🏠 Project":
             ]
         )
 
-        exposure = st.selectbox(
-            "Exposure Condition",
-            [
-                "Mild",
-                "Moderate",
-                "Severe",
-                "Very Severe",
-                "Extreme"
-            ]
-        )
-
-        soil = st.selectbox(
-            "Soil Type",
-            [
-                "Sand",
-                "Clay",
-                "Gravel",
-                "Rock",
-                "Mixed"
-            ]
-        )
-
         sbc = st.number_input(
-            "Assumed SBC (kN/m²)",
+            "SBC kN/m²",
             25.0,
             2000.0,
             float(
-                project.get(
+                p.get(
                     "Assumed SBC",
                     150
                 )
             )
         )
 
-        water_table = st.number_input(
-            "Water Table Depth (m)",
+        water = st.number_input(
+            "Water Table Depth m",
             0.0,
             100.0,
             float(
-                project.get(
+                p.get(
                     "Water Table Depth",
                     5
                 )
             )
         )
 
-        foundation = st.selectbox(
-            "Foundation Type",
-            [
-                "Isolated Footing",
-                "Combined Footing",
-                "Raft",
-                "Pile"
-            ]
-        )
-
-        seismic_zone = st.selectbox(
+        zone = st.selectbox(
             "Seismic Zone",
             [
                 "II",
@@ -1371,14 +1817,13 @@ if module == "🏠 Project":
             ]
         )
 
-        structural_system = st.selectbox(
-            "Structural System",
+        foundation = st.selectbox(
+            "Foundation Type",
             [
-                "RCC Moment Resisting Frame",
-                "RCC Shear Wall + Frame",
-                "Load Bearing",
-                "Steel Frame",
-                "Other"
+                "Isolated Footing",
+                "Combined Footing",
+                "Raft",
+                "Pile"
             ]
         )
 
@@ -1398,7 +1843,7 @@ if module == "🏠 Project":
                 location,
 
             "Building Use":
-                building_use,
+                use,
 
             "Number of Storeys":
                 storeys,
@@ -1407,7 +1852,7 @@ if module == "🏠 Project":
                 floor_height,
 
             "Approx. Building Height":
-                building_height,
+                height,
 
             "Concrete Grade":
                 concrete,
@@ -1415,26 +1860,20 @@ if module == "🏠 Project":
             "Reinforcement Grade":
                 steel,
 
-            "Exposure Condition":
-                exposure,
-
-            "Soil Type":
-                soil,
-
             "Assumed SBC":
                 sbc,
 
             "Water Table Depth":
-                water_table,
+                water,
+
+            "Seismic Zone":
+                zone,
 
             "Foundation Type":
                 foundation,
 
-            "Seismic Zone":
-                seismic_zone,
-
             "Structural System":
-                structural_system
+                "RCC Moment Resisting Frame"
         }
 
         st.success(
@@ -1455,24 +1894,27 @@ elif module == "🧱 Material Database":
     st.dataframe(
         pd.DataFrame(
             {
-                "Concrete": [
-                    "M20",
-                    "M25",
-                    "M30",
-                    "M35",
-                    "M40",
-                    "M45",
-                    "M50"
-                ],
-                "fck MPa": [
-                    20,
-                    25,
-                    30,
-                    35,
-                    40,
-                    45,
-                    50
-                ]
+                "Concrete":
+                    [
+                        "M20",
+                        "M25",
+                        "M30",
+                        "M35",
+                        "M40",
+                        "M45",
+                        "M50"
+                    ],
+
+                "fck MPa":
+                    [
+                        20,
+                        25,
+                        30,
+                        35,
+                        40,
+                        45,
+                        50
+                    ]
             }
         ),
         use_container_width=True
@@ -1481,30 +1923,33 @@ elif module == "🧱 Material Database":
     st.dataframe(
         pd.DataFrame(
             {
-                "Steel": [
-                    "Fe415",
-                    "Fe415D",
-                    "Fe500",
-                    "Fe500D",
-                    "Fe550",
-                    "Fe550D",
-                    "Fe600"
-                ],
-                "fy MPa": [
-                    415,
-                    415,
-                    500,
-                    500,
-                    550,
-                    550,
-                    600
-                ]
+                "Steel":
+                    [
+                        "Fe415",
+                        "Fe415D",
+                        "Fe500",
+                        "Fe500D",
+                        "Fe550",
+                        "Fe550D",
+                        "Fe600"
+                    ],
+
+                "fy MPa":
+                    [
+                        415,
+                        415,
+                        500,
+                        500,
+                        550,
+                        550,
+                        600
+                    ]
             }
         ),
         use_container_width=True
     )
 
-    dia = st.number_input(
+    d = st.number_input(
         "Bar Diameter",
         6,
         50,
@@ -1512,8 +1957,13 @@ elif module == "🧱 Material Database":
     )
 
     st.metric(
-        "Area",
-        f"{bar_area(dia):.2f} mm²"
+        "Bar Area",
+        f"{bar_area(d):.2f} mm²"
+    )
+
+    st.metric(
+        "Unit Weight",
+        f"{bar_weight(d):.3f} kg/m"
     )
 
 
@@ -1527,29 +1977,29 @@ elif module == "⚖️ Load Engine":
         "⚖️ Load Engine"
     )
 
-    slab_t = st.number_input(
-        "Slab Thickness (mm)",
+    t = st.number_input(
+        "Slab Thickness mm",
         75,
         500,
         125
     )
 
     finish = st.number_input(
-        "Floor Finish (kN/m²)",
+        "Floor Finish kN/m²",
         0.0,
         5.0,
         1.0
     )
 
     ceiling = st.number_input(
-        "Ceiling / Plaster (kN/m²)",
+        "Ceiling / Plaster kN/m²",
         0.0,
         3.0,
         0.5
     )
 
     live = st.number_input(
-        "Live Load (kN/m²)",
+        "Live Load kN/m²",
         0.5,
         20.0,
         2.0
@@ -1557,7 +2007,7 @@ elif module == "⚖️ Load Engine":
 
     slab_sw = (
         25 *
-        slab_t /
+        t /
         1000
     )
 
@@ -1569,7 +2019,7 @@ elif module == "⚖️ Load Engine":
 
     total = dl + live
 
-    data = {
+    result = {
 
         "Slab Self Weight":
             slab_sw,
@@ -1590,9 +2040,13 @@ elif module == "⚖️ Load Engine":
             total
     }
 
+    st.session_state.load_data = {
+        "loads": result
+    }
+
     st.dataframe(
         pd.DataFrame(
-            data.items(),
+            result.items(),
             columns=[
                 "Load",
                 "kN/m²"
@@ -1600,10 +2054,6 @@ elif module == "⚖️ Load Engine":
         ),
         use_container_width=True
     )
-
-    st.session_state.load_data = {
-        "loads": data
-    }
 
 
 # ============================================================
@@ -1631,14 +2081,14 @@ elif module == "🧩 Structural Model":
     )
 
     sx = st.number_input(
-        "X Grid Spacing (m)",
+        "X Grid Spacing m",
         2.0,
         20.0,
         4.0
     )
 
     sy = st.number_input(
-        "Y Grid Spacing (m)",
+        "Y Grid Spacing m",
         2.0,
         20.0,
         4.0
@@ -1656,36 +2106,36 @@ elif module == "🧩 Structural Model":
         )
     )
 
-    floor_h = st.number_input(
-        "Floor Height (m)",
+    fh = st.number_input(
+        "Floor Height m",
         2.0,
         8.0,
         3.0
     )
 
     cb = st.number_input(
-        "Column Width (mm)",
+        "Column Width mm",
         150,
         1000,
         300
     )
 
     cd = st.number_input(
-        "Column Depth (mm)",
+        "Column Depth mm",
         150,
         1000,
         450
     )
 
     bb = st.number_input(
-        "Beam Width (mm)",
+        "Beam Width mm",
         150,
         800,
         230
     )
 
     bd = st.number_input(
-        "Beam Depth (mm)",
+        "Beam Depth mm",
         200,
         1200,
         450
@@ -1708,7 +2158,7 @@ elif module == "🧩 Structural Model":
                         "id": node_id,
                         "x": i * sx,
                         "y": j * sy,
-                        "z": level * floor_h,
+                        "z": level * fh,
                         "level": level
                     }
                 )
@@ -1751,8 +2201,7 @@ elif module == "🧩 Structural Model":
                     {
                         "id": eid,
                         "i": ni,
-                        "j": nj,
-                        "type": "Column"
+                        "j": nj
                     }
                 )
 
@@ -1763,7 +2212,7 @@ elif module == "🧩 Structural Model":
         ns + 1
     ):
 
-        offset = level * npl
+        off = level * npl
 
         for j in range(ny):
 
@@ -1772,19 +2221,17 @@ elif module == "🧩 Structural Model":
                 beams.append(
                     {
                         "id": eid,
-                        "i": (
-                            offset +
+                        "i":
+                            off +
                             j * nx +
                             i +
-                            1
-                        ),
-                        "j": (
-                            offset +
+                            1,
+
+                        "j":
+                            off +
                             j * nx +
                             i +
                             2
-                        ),
-                        "type": "Beam-X"
                     }
                 )
 
@@ -1799,20 +2246,18 @@ elif module == "🧩 Structural Model":
                 beams.append(
                     {
                         "id": eid,
-                        "i": (
-                            offset +
+                        "i":
+                            off +
                             j * nx +
                             i +
-                            1
-                        ),
-                        "j": (
-                            offset +
+                            1,
+
+                        "j":
+                            off +
                             (j + 1) *
                             nx +
                             i +
                             1
-                        ),
-                        "type": "Beam-Y"
                     }
                 )
 
@@ -1850,13 +2295,17 @@ elif module == "🧩 Structural Model":
 
     st.session_state.structural_model = {
 
-        "nodes": nodes,
+        "nodes":
+            nodes,
 
-        "columns": columns,
+        "columns":
+            columns,
 
-        "beams": beams,
+        "beams":
+            beams,
 
-        "slabs": slabs,
+        "slabs":
+            slabs,
 
         "sizes": {
 
@@ -1876,10 +2325,10 @@ elif module == "🧩 Structural Model":
 
     st.success(
         f"Model generated: "
-        f"{len(nodes)} nodes, "
-        f"{len(columns)} columns, "
-        f"{len(beams)} beams, "
-        f"{len(slabs)} slabs."
+        f"{len(nodes)} nodes | "
+        f"{len(columns)} columns | "
+        f"{len(beams)} beams | "
+        f"{len(slabs)} slabs"
     )
 
 
@@ -1906,7 +2355,7 @@ elif module == "📐 Analysis Engine":
 
     else:
 
-        load = (
+        loads = (
             st.session_state
             .load_data
             .get(
@@ -1915,23 +2364,25 @@ elif module == "📐 Analysis Engine":
             )
         )
 
-        gravity = float(
-            load.get(
-                "DL + LL",
-                3.0
-            )
+        w = loads.get(
+            "DL + LL",
+            3.0
         )
 
-        spans = []
+        span = 4.0
 
-        for beam in model["beams"]:
+        if model.get(
+            "beams"
+        ):
+
+            b = model["beams"][0]
 
             ni = model["nodes"][
-                beam["i"] - 1
+                b["i"] - 1
             ]
 
             nj = model["nodes"][
-                beam["j"] - 1
+                b["j"] - 1
             ]
 
             span = math.sqrt(
@@ -1946,20 +2397,7 @@ elif module == "📐 Analysis Engine":
                 ) ** 2
             )
 
-            spans.append(
-                span
-            )
-
-        span = (
-            max(spans)
-            if spans
-            else 4
-        )
-
-        line_load = (
-            gravity *
-            span
-        )
+        line_load = w * span
 
         M = (
             line_load *
@@ -1973,7 +2411,7 @@ elif module == "📐 Analysis Engine":
             2
         )
 
-        result = {
+        st.session_state.analysis_results = {
 
             "Beam Span":
                 span,
@@ -1991,11 +2429,11 @@ elif module == "📐 Analysis Engine":
                 "PRELIMINARY"
         }
 
-        st.session_state.analysis_results = result
-
         st.dataframe(
             pd.DataFrame(
-                result.items(),
+                st.session_state
+                .analysis_results
+                .items(),
                 columns=[
                     "Parameter",
                     "Value"
@@ -2016,35 +2454,28 @@ elif module == "🟩 RCC Beam Design":
     )
 
     b = st.number_input(
-        "Beam Width (mm)",
+        "Beam Width mm",
         150,
         1000,
         230
     )
 
     D = st.number_input(
-        "Beam Depth (mm)",
+        "Beam Depth mm",
         200,
         1500,
         450
     )
 
     cover = st.number_input(
-        "Cover (mm)",
+        "Cover mm",
         20,
         75,
         30
     )
 
-    fy = st.number_input(
-        "fy (MPa)",
-        250.0,
-        700.0,
-        500.0
-    )
-
     Mu = st.number_input(
-        "Mu (kN-m)",
+        "Mu kN-m",
         0.0,
         5000.0,
         float(
@@ -2057,11 +2488,9 @@ elif module == "🟩 RCC Beam Design":
         )
     )
 
-    d = (
-        D -
-        cover -
-        16
-    )
+    fy = 500.0
+
+    d = D - cover - 16
 
     Ast = (
         Mu * 1e6 /
@@ -2077,13 +2506,19 @@ elif module == "🟩 RCC Beam Design":
         Ast
     )
 
-    result = {
+    st.session_state.beam_design = {
+
+        "Beam Width":
+            b,
+
+        "Beam Depth":
+            D,
+
+        "Cover":
+            cover,
 
         "Mu":
             Mu,
-
-        "Effective Depth":
-            d,
 
         "Ast Required":
             Ast,
@@ -2091,18 +2526,26 @@ elif module == "🟩 RCC Beam Design":
         "Ast Provided":
             provided,
 
-        "Main Bars":
-            f"{n}-{dia} mm",
+        "Main Bar Qty":
+            n,
 
-        "Status":
-            "PASS / REVIEW"
+        "Main Bar Dia":
+            dia,
+
+        "Beam Span":
+            st.session_state
+            .analysis_results
+            .get(
+                "Beam Span",
+                4000
+            )
     }
-
-    st.session_state.beam_design = result
 
     st.dataframe(
         pd.DataFrame(
-            result.items(),
+            st.session_state
+            .beam_design
+            .items(),
             columns=[
                 "Parameter",
                 "Value"
@@ -2113,7 +2556,7 @@ elif module == "🟩 RCC Beam Design":
 
 
 # ============================================================
-# SLAB
+# SLAB DESIGN
 # ============================================================
 
 elif module == "🟦 RCC Slab Design":
@@ -2123,116 +2566,68 @@ elif module == "🟦 RCC Slab Design":
     )
 
     Lx = st.number_input(
-        "Lx (m)",
-        1.0,
-        15.0,
-        4.0
+        "Lx mm",
+        1000,
+        15000,
+        4000
     )
 
     Ly = st.number_input(
-        "Ly (m)",
-        1.0,
-        20.0,
-        5.0
+        "Ly mm",
+        1000,
+        20000,
+        5000
     )
 
-    t = st.number_input(
-        "Thickness (mm)",
+    thickness = st.number_input(
+        "Slab Thickness mm",
         80,
         500,
         125
     )
 
-    live = st.number_input(
-        "Live Load",
-        0.5,
-        20.0,
-        2.0
+    bar = st.number_input(
+        "Trial Bar Diameter",
+        8,
+        20,
+        10
     )
 
-    finish = st.number_input(
-        "Finish",
-        0.0,
-        5.0,
-        1.0
+    spacing = st.number_input(
+        "Spacing mm",
+        75,
+        300,
+        150
     )
 
-    wu = 1.5 * (
-        25 * t / 1000 +
-        live +
-        finish
-    )
+    st.session_state.slab_design = {
 
-    M = (
-        wu *
-        Lx ** 2 /
-        8
-    )
+        "Lx":
+            Lx,
 
-    d = (
-        t -
-        25
-    )
+        "Ly":
+            Ly,
 
-    Ast = (
-        M * 1e6 /
-        (
-            0.87 *
-            500 *
-            0.9 *
-            d
-        )
-    )
+        "Thickness":
+            thickness,
 
-    Ast_min = (
-        0.0012 *
-        1000 *
-        t
-    )
+        "Bar Dia":
+            bar,
 
-    required = max(
-        Ast,
-        Ast_min
-    )
-
-    n, dia, provided = select_bars(
-        required,
-        (
-            8,
-            10,
-            12,
-            16
-        )
-    )
-
-    result = {
+        "Spacing":
+            spacing,
 
         "Type":
             "One-way"
             if Ly / Lx >= 2
-            else "Two-way",
-
-        "Factored Load":
-            wu,
-
-        "Moment":
-            M,
-
-        "Ast Required":
-            required,
-
-        "Ast Provided":
-            provided,
-
-        "Main Bars":
-            f"{n}-{dia} mm"
+            else "Two-way"
     }
-
-    st.session_state.slab_design = result
 
     st.dataframe(
         pd.DataFrame(
-            result.items(),
+            st.session_state
+            .slab_design
+            .items(),
             columns=[
                 "Parameter",
                 "Value"
@@ -2243,7 +2638,7 @@ elif module == "🟦 RCC Slab Design":
 
 
 # ============================================================
-# COLUMN
+# COLUMN DESIGN
 # ============================================================
 
 elif module == "🟥 RCC Column Design":
@@ -2253,97 +2648,83 @@ elif module == "🟥 RCC Column Design":
     )
 
     b = st.number_input(
-        "b (mm)",
+        "Column Width mm",
         150,
         1500,
         300
     )
 
     D = st.number_input(
-        "D (mm)",
+        "Column Depth mm",
         150,
         1500,
         450
     )
 
-    fck = st.number_input(
-        "fck",
-        15.0,
-        80.0,
-        25.0
-    )
-
-    fy = st.number_input(
-        "fy",
-        250.0,
-        700.0,
-        500.0
-    )
-
     Pu = st.number_input(
-        "Pu (kN)",
+        "Pu kN",
         0.0,
         20000.0,
         500.0
     )
 
-    Ag = b * D
-
-    Asc = max(
-        0.008 * Ag,
-        (
-            Pu * 1000 -
-            0.4 *
-            fck *
-            0.8 *
-            Ag
-        ) /
-        (
-            0.67 *
-            fy
-        )
+    bar_dia = st.number_input(
+        "Longitudinal Bar",
+        12,
+        32,
+        16
     )
 
-    n, dia, provided = select_bars(
-        Asc,
-        (
-            12,
-            16,
-            20,
-            25,
-            28,
-            32
-        )
+    bar_qty = st.number_input(
+        "Number of Bars",
+        4,
+        32,
+        8
     )
 
-    result = {
+    tie_dia = st.number_input(
+        "Tie Diameter",
+        6,
+        16,
+        8
+    )
 
-        "Ag":
-            Ag,
+    tie_spacing = st.number_input(
+        "Tie Spacing",
+        75,
+        300,
+        150
+    )
 
-        "Ast Required":
-            Asc,
+    st.session_state.column_design = {
 
-        "Ast Provided":
-            provided,
+        "Width":
+            b,
 
-        "Longitudinal Bars":
-            f"{n}-{dia} mm",
+        "Depth":
+            D,
 
-        "Steel %":
-            100 *
-            provided /
-            Ag,
+        "Pu":
+            Pu,
 
-        "Status":
-            "PASS / REVIEW"
+        "Bar Dia":
+            bar_dia,
+
+        "Bar Qty":
+            bar_qty,
+
+        "Tie Dia":
+            tie_dia,
+
+        "Tie Spacing":
+            tie_spacing
     }
-
-    st.session_state.column_design = result
 
     st.dataframe(
         pd.DataFrame(
-            result.items(),
+            st.session_state
+            .column_design
+            .items(),
             columns=[
                 "Parameter",
                 "Value"
@@ -2354,7 +2735,7 @@ elif module == "🟥 RCC Column Design":
 
 
 # ============================================================
-# FOUNDATION
+# FOUNDATION DESIGN
 # ============================================================
 
 elif module == "⬛ Foundation Design":
@@ -2363,65 +2744,64 @@ elif module == "⬛ Foundation Design":
         "⬛ Foundation Design"
     )
 
-    Pu = st.number_input(
-        "Service Pu (kN)",
-        10.0,
-        50000.0,
-        500.0
-    )
-
-    sbc = st.number_input(
-        "SBC (kN/m²)",
-        25.0,
-        2000.0,
-        float(
-            st.session_state
-            .project
-            .get(
-                "Assumed SBC",
-                150
-            )
-        )
-    )
-
     L = st.number_input(
-        "Footing L (m)",
-        0.5,
-        10.0,
-        2.0
+        "Footing Length mm",
+        500,
+        10000,
+        2000
     )
 
     B = st.number_input(
-        "Footing B (m)",
-        0.5,
-        10.0,
-        2.0
+        "Footing Width mm",
+        500,
+        10000,
+        2000
     )
 
-    area = L * B
+    D = st.number_input(
+        "Footing Depth mm",
+        250,
+        1500,
+        450
+    )
 
-    q = Pu / area
+    bar = st.number_input(
+        "Footing Bar Dia",
+        8,
+        25,
+        12
+    )
 
-    result = {
+    spacing = st.number_input(
+        "Footing Bar Spacing",
+        75,
+        300,
+        150
+    )
 
-        "Required Area":
-            Pu / sbc,
+    st.session_state.foundation_design = {
 
-        "Provided Area":
-            area,
+        "Length":
+            L,
 
-        "Soil Pressure":
-            q,
+        "Width":
+            B,
 
-        "Status":
-            "PASS / REVIEW"
+        "Depth":
+            D,
+
+        "Bar Dia":
+            bar,
+
+        "Spacing":
+            spacing
     }
-
-    st.session_state.foundation_design = result
 
     st.dataframe(
         pd.DataFrame(
-            result.items(),
+            st.session_state
+            .foundation_design
+            .items(),
             columns=[
                 "Parameter",
                 "Value"
@@ -2446,11 +2826,6 @@ elif module == "🛡️ Safety & QC":
         "Project":
             bool(
                 st.session_state.project
-            ),
-
-        "Loads":
-            bool(
-                st.session_state.load_data
             ),
 
         "Structural Model":
@@ -2489,10 +2864,7 @@ elif module == "🛡️ Safety & QC":
                 .foundation_design
             ),
 
-        "Seismic FEM":
-            False,
-
-        "Wind Analysis":
+        "Full FEM":
             False,
 
         "P-Delta":
@@ -2502,22 +2874,18 @@ elif module == "🛡️ Safety & QC":
             False
     }
 
-    status = []
-
-    for key, value in checks.items():
-
-        status.append(
-            [
-                key,
-                "PASS"
-                if value
-                else "REVIEW"
-            ]
-        )
-
     st.dataframe(
         pd.DataFrame(
-            status,
+            [
+                [
+                    key,
+                    "PASS"
+                    if value
+                    else "REVIEW"
+                ]
+                for key, value
+                in checks.items()
+            ],
             columns=[
                 "Check",
                 "Status"
@@ -2527,57 +2895,37 @@ elif module == "🛡️ Safety & QC":
     )
 
     st.warning(
-        "Preliminary QC only. Final structural safety "
-        "verification requires qualified engineer review."
+        "Automated preliminary QC only."
     )
-
-    st.session_state.safety_qc = {
-        "checks": status
-    }
 
 
 # ============================================================
-# DRAWING FRAMEWORK
+# DRAWINGS
 # ============================================================
 
 elif module == "📏 Structural Drawings":
 
     st.header(
-        "📏 Structural Drawing Framework"
+        "📏 Structural Drawings"
     )
-
-    drawing_set = [
-
-        "Grid & Setting Out",
-
-        "Column Layout",
-
-        "Beam Layout",
-
-        "Foundation Layout",
-
-        "Column Schedule",
-
-        "Beam Schedule",
-
-        "Footing Schedule",
-
-        "Slab Reinforcement",
-
-        "Structural Sections",
-
-        "Structural Notes",
-
-        "Title Block",
-
-        "DXF"
-    ]
 
     st.dataframe(
         pd.DataFrame(
             {
-                "Drawing":
-                    drawing_set
+                "Drawing": [
+
+                    "Grid Layout",
+                    "Column Layout",
+                    "Beam Layout",
+                    "Foundation Layout",
+                    "Column Schedule",
+                    "Beam Schedule",
+                    "Footing Schedule",
+                    "Slab Reinforcement",
+                    "Sections",
+                    "Notes",
+                    "DXF"
+                ]
             }
         ),
         use_container_width=True
@@ -2594,101 +2942,113 @@ elif module == "🧲 BBS & Reinforcement":
         "🧲 BBS & Reinforcement"
     )
 
-    if st.button(
-        "Generate Basic BBS"
-    ):
+    rows = []
 
-        rows = []
+    bd = st.session_state.beam_design
 
-        for name, data in [
+    if bd:
 
-            (
-                "Beam",
-                st.session_state.beam_design
-            ),
+        rows.append(
+            {
+                "Mark":
+                    "B1",
 
-            (
-                "Slab",
-                st.session_state.slab_design
-            ),
+                "Element":
+                    "Beam Bottom",
 
-            (
-                "Column",
-                st.session_state.column_design
-            )
-        ]:
+                "Dia":
+                    bd.get(
+                        "Main Bar Dia",
+                        16
+                    ),
 
-            text = data.get(
-                "Main Bars",
-                data.get(
-                    "Longitudinal Bars",
-                    ""
-                )
-            )
+                "Qty":
+                    bd.get(
+                        "Main Bar Qty",
+                        4
+                    ),
 
-            if "-" in str(text):
-
-                try:
-
-                    q, d = (
-                        str(text)
-                        .split("-")
+                "Length":
+                    bd.get(
+                        "Beam Span",
+                        4000
                     )
+            }
+        )
 
-                    q = int(q)
+    cd = st.session_state.column_design
 
-                    d = float(
-                        d.replace(
-                            "mm",
-                            ""
+    if cd:
+
+        rows.append(
+            {
+                "Mark":
+                    "C1",
+
+                "Element":
+                    "Column",
+
+                "Dia":
+                    cd.get(
+                        "Bar Dia",
+                        16
+                    ),
+
+                "Qty":
+                    cd.get(
+                        "Bar Qty",
+                        8
+                    ),
+
+                "Length":
+                    3000
+            }
+        )
+
+    fd = st.session_state.foundation_design
+
+    if fd:
+
+        rows.append(
+            {
+                "Mark":
+                    "F1",
+
+                "Element":
+                    "Footing",
+
+                "Dia":
+                    fd.get(
+                        "Bar Dia",
+                        12
+                    ),
+
+                "Qty":
+                    int(
+                        fd.get(
+                            "Width",
+                            2000
+                        ) /
+                        fd.get(
+                            "Spacing",
+                            150
                         )
+                    ),
+
+                "Length":
+                    fd.get(
+                        "Length",
+                        2000
                     )
+            }
+        )
 
-                    length = 4.0
+    st.session_state.bbs_data = rows
 
-                    total = (
-                        q *
-                        length
-                    )
-
-                    weight = (
-                        total *
-                        bar_area(d) *
-                        7850 /
-                        1e9
-                    )
-
-                    rows.append(
-                        {
-                            "Element":
-                                name,
-
-                            "Diameter":
-                                d,
-
-                            "Quantity":
-                                q,
-
-                            "Cut Length":
-                                length,
-
-                            "Total Length":
-                                total,
-
-                            "Weight kg":
-                                weight
-                        }
-                    )
-
-                except Exception:
-                    pass
-
-        st.session_state.bbs_data = rows
-
-    if st.session_state.bbs_data:
+    if rows:
 
         df = pd.DataFrame(
-            st.session_state.bbs_data
+            rows
         )
 
         st.dataframe(
@@ -2697,11 +3057,12 @@ elif module == "🧲 BBS & Reinforcement":
         )
 
         st.download_button(
-            "⬇️ BBS CSV",
+            "⬇️ Download BBS CSV",
             df.to_csv(
                 index=False
             ),
-            file_name="BBS_BUILD13.csv",
+            file_name=
+            "RAZA_BBS_BUILD17.csv",
             mime="text/csv"
         )
 
@@ -2717,62 +3078,57 @@ elif module == "📦 BOQ & Quantity":
     )
 
     rcc = st.number_input(
-        "RCC Quantity (m³)",
+        "RCC Quantity m³",
         0.0,
         100000.0,
         20.0
     )
 
-    steel = sum(
-        x.get(
-            "Weight kg",
-            0
-        )
-        for x in
+    steel_qty = 0.0
+
+    for row in (
         st.session_state.bbs_data
-    )
+    ):
 
-    rcc_rate = st.number_input(
-        "RCC Rate ₹/m³",
-        1000.0,
-        50000.0,
-        9000.0
-    )
-
-    steel_rate = st.number_input(
-        "Steel Rate ₹/kg",
-        20.0,
-        300.0,
-        80.0
-    )
-
-    total = (
-        rcc * rcc_rate +
-        steel * steel_rate
-    )
-
-    st.metric(
-        "Estimated Total",
-        f"₹{total:,.0f}"
-    )
+        steel_qty += (
+            row.get(
+                "Qty",
+                0
+            ) *
+            row.get(
+                "Length",
+                0
+            ) /
+            1000 *
+            bar_weight(
+                row.get(
+                    "Dia",
+                    12
+                )
+            )
+        )
 
     st.session_state.boq_data = {
 
-        "RCC Quantity":
+        "RCC Quantity m3":
             rcc,
 
-        "Steel Quantity":
-            steel,
-
-        "RCC Amount":
-            rcc * rcc_rate,
-
-        "Steel Amount":
-            steel * steel_rate,
-
-        "Grand Total":
-            total
+        "Steel Quantity kg":
+            steel_qty
     }
+
+    st.dataframe(
+        pd.DataFrame(
+            st.session_state
+            .boq_data
+            .items(),
+            columns=[
+                "Item",
+                "Quantity"
+            ]
+        ),
+        use_container_width=True
+    )
 
 
 # ============================================================
@@ -2787,44 +3143,8 @@ elif module == "📑 Final Structural Report":
 
     report = {
 
-        "Project Information":
+        "Project":
             st.session_state.project,
-
-        "Load Summary":
-            st.session_state.load_data,
-
-        "Structural Model":
-            {
-                "Nodes":
-                    len(
-                        st.session_state
-                        .structural_model
-                        .get(
-                            "nodes",
-                            []
-                        )
-                    ),
-
-                "Columns":
-                    len(
-                        st.session_state
-                        .structural_model
-                        .get(
-                            "columns",
-                            []
-                        )
-                    ),
-
-                "Beams":
-                    len(
-                        st.session_state
-                        .structural_model
-                        .get(
-                            "beams",
-                            []
-                        )
-                    )
-            },
 
         "Analysis":
             st.session_state.analysis_results,
@@ -2841,9 +3161,6 @@ elif module == "📑 Final Structural Report":
         "Foundation":
             st.session_state.foundation_design,
 
-        "Safety QC":
-            st.session_state.safety_qc,
-
         "BBS":
             st.session_state.bbs_data,
 
@@ -2858,356 +3175,390 @@ elif module == "📑 Final Structural Report":
     )
 
     st.download_button(
-        "📄 Download Final PDF",
+        "📄 Download PDF",
         pdf,
         file_name=
-        "RAZA_Final_Structural_Report_BUILD15.pdf",
+        "RAZA_Final_Report_BUILD17.pdf",
         mime="application/pdf"
-    )
-
-    st.download_button(
-        "⬇️ Download Report JSON",
-        json.dumps(
-            report,
-            indent=2,
-            default=str
-        ),
-        file_name=
-        "RAZA_Final_Report_BUILD15.json",
-        mime="application/json"
     )
 
 
 # ============================================================
-# BUILD 16
-# AUTO DXF
+# BUILD 16 DXF
 # ============================================================
 
 elif module == "🗂️ BUILD 16 — Auto DXF":
 
     st.header(
-        "🗂️ BUILD 16 — Professional Auto-DXF Drawing Engine"
-    )
-
-    st.success(
-        "BUILD 16 — DXF structural drawing generation"
+        "🗂️ BUILD 16 — Auto DXF"
     )
 
     if not DXF_AVAILABLE:
 
         st.error(
-            "ezdxf library is not available."
+            "ezdxf is not installed."
         )
 
-        st.code(
-            "ezdxf"
-        )
+    elif not st.session_state.structural_model:
 
-        st.info(
-            "Add ezdxf to requirements.txt and redeploy "
-            "the Streamlit application."
+        st.warning(
+            "Create Structural Model first."
         )
 
     else:
 
-        model = (
-            st.session_state
-            .structural_model
+        st.success(
+            "BUILD 16 DXF engine is available."
         )
 
-        project = (
-            st.session_state
-            .project
+        st.info(
+            "Use BUILD 17 for detailed reinforcement "
+            "drawings."
         )
 
-        if not model:
+
+# ============================================================
+# BUILD 17
+# ============================================================
+
+elif module == "🧲 BUILD 17 — Detailing DXF":
+
+    st.header(
+        "🧲 BUILD 17 — Reinforcement Detailing + DXF"
+    )
+
+    st.success(
+        "Professional reinforcement detailing engine"
+    )
+
+    if not DXF_AVAILABLE:
+
+        st.error(
+            "❌ ezdxf is not available."
+        )
+
+        st.info(
+            "Check requirements.txt and add: ezdxf"
+        )
+
+    else:
+
+        st.subheader(
+            "1. Drawing Components"
+        )
+
+        c1, c2 = st.columns(2)
+
+        with c1:
+
+            beam_on = st.checkbox(
+                "🟩 Beam Reinforcement",
+                True
+            )
+
+            column_on = st.checkbox(
+                "🟥 Column Reinforcement",
+                True
+            )
+
+            footing_on = st.checkbox(
+                "⬛ Footing Reinforcement",
+                True
+            )
+
+        with c2:
+
+            slab_on = st.checkbox(
+                "🟦 Slab Reinforcement",
+                True
+            )
+
+            bbs_on = st.checkbox(
+                "📋 Bar Marks / BBS",
+                True
+            )
+
+            notes_on = st.checkbox(
+                "📝 Structural Notes",
+                True
+            )
+
+        st.subheader(
+            "2. Design Data Preview"
+        )
+
+        data_preview = {
+
+            "Beam":
+                bool(
+                    st.session_state
+                    .beam_design
+                ),
+
+            "Slab":
+                bool(
+                    st.session_state
+                    .slab_design
+                ),
+
+            "Column":
+                bool(
+                    st.session_state
+                    .column_design
+                ),
+
+            "Foundation":
+                bool(
+                    st.session_state
+                    .foundation_design
+                )
+        }
+
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    [
+                        key,
+                        "Available"
+                        if value
+                        else "Not Available"
+                    ]
+                    for key, value
+                    in data_preview.items()
+                ],
+                columns=[
+                    "Design Module",
+                    "Status"
+                ]
+            ),
+            use_container_width=True
+        )
+
+        st.subheader(
+            "3. Drawing Settings"
+        )
+
+        scale = st.selectbox(
+            "Drawing Scale",
+            [
+                "1:20",
+                "1:25",
+                "1:50",
+                "1:100"
+            ],
+            index=2
+        )
+
+        units = st.selectbox(
+            "Drawing Units",
+            [
+                "mm",
+                "m"
+            ]
+        )
+
+        options = {
+
+            "beam":
+                beam_on,
+
+            "column":
+                column_on,
+
+            "footing":
+                footing_on,
+
+            "slab":
+                slab_on,
+
+            "bbs":
+                bbs_on,
+
+            "notes":
+                notes_on,
+
+            "scale":
+                scale,
+
+            "units":
+                units
+        }
+
+        if st.button(
+            "🏗️ GENERATE BUILD 17 DETAILING DXF",
+            type="primary"
+        ):
+
+            model = (
+                st.session_state
+                .structural_model
+            )
+
+            try:
+
+                dxf = create_detailing_dxf(
+
+                    st.session_state.project,
+
+                    model,
+
+                    st.session_state
+                    .beam_design,
+
+                    st.session_state
+                    .slab_design,
+
+                    st.session_state
+                    .column_design,
+
+                    st.session_state
+                    .foundation_design,
+
+                    options
+                )
+
+                st.session_state.detailing_data = {
+
+                    "Generated":
+                        True,
+
+                    "Date":
+                        datetime.now()
+                        .strftime(
+                            "%Y-%m-%d %H:%M:%S"
+                        ),
+
+                    "Scale":
+                        scale,
+
+                    "Units":
+                        units,
+
+                    "Layers": [
+
+                        "GRID",
+                        "COLUMN",
+                        "BEAM",
+                        "SLAB",
+                        "FOUNDATION",
+                        "REINFORCEMENT",
+                        "STIRRUP",
+                        "DIMENSION",
+                        "TEXT",
+                        "SECTION",
+                        "STAIR",
+                        "WALL",
+                        "OPENING",
+                        "CENTERLINE",
+                        "STRUCTURAL-NOTES",
+                        "BBS",
+                        "SCHEDULE",
+                        "TITLEBLOCK"
+                    ]
+                }
+
+                st.success(
+                    "✅ BUILD 17 DXF generated successfully."
+                )
+
+                st.download_button(
+                    "📥 DOWNLOAD BUILD 17 DETAILING DXF",
+                    dxf,
+                    file_name=
+                    "RAZA_REINFORCEMENT_DETAILING_BUILD17.dxf",
+                    mime=
+                    "application/dxf"
+                )
+
+            except Exception as error:
+
+                st.error(
+                    "DXF generation failed."
+                )
+
+                st.code(
+                    str(error)
+                )
+
+        if st.session_state.detailing_data:
+
+            st.subheader(
+                "Generated Drawing Status"
+            )
+
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        [
+                            "Generated",
+                            st.session_state
+                            .detailing_data
+                            .get(
+                                "Generated"
+                            )
+                        ],
+
+                        [
+                            "Date",
+                            st.session_state
+                            .detailing_data
+                            .get(
+                                "Date"
+                            )
+                        ],
+
+                        [
+                            "Scale",
+                            st.session_state
+                            .detailing_data
+                            .get(
+                                "Scale"
+                            )
+                        ],
+
+                        [
+                            "Units",
+                            st.session_state
+                            .detailing_data
+                            .get(
+                                "Units"
+                            )
+                        ]
+                    ],
+                    columns=[
+                        "Parameter",
+                        "Value"
+                    ]
+                ),
+                use_container_width=True
+            )
+
+            st.subheader(
+                "DXF Layers"
+            )
+
+            st.dataframe(
+                pd.DataFrame(
+                    {
+                        "Layer":
+                            st.session_state
+                            .detailing_data
+                            .get(
+                                "Layers",
+                                []
+                            )
+                    }
+                ),
+                use_container_width=True
+            )
 
             st.warning(
-                "⚠️ First open Structural Model and generate "
-                "the structural model."
+                "⚠️ BUILD 17 output is automated preliminary "
+                "reinforcement detailing. Verify development "
+                "length, anchorage, lap zones, seismic detailing, "
+                "bar congestion, constructability and all design "
+                "calculations before issuing for construction."
             )
-
-        else:
-
-            st.subheader(
-                "Drawing Selection"
-            )
-
-            c1, c2 = st.columns(2)
-
-            with c1:
-
-                grid = st.checkbox(
-                    "Grid & Dimensions",
-                    True
-                )
-
-                columns = st.checkbox(
-                    "Column Layout",
-                    True
-                )
-
-                beams = st.checkbox(
-                    "Beam Layout",
-                    True
-                )
-
-                slabs = st.checkbox(
-                    "Slab Panels",
-                    True
-                )
-
-            with c2:
-
-                foundation = st.checkbox(
-                    "Foundation Layout",
-                    True
-                )
-
-                schedule = st.checkbox(
-                    "Member Schedules",
-                    True
-                )
-
-                notes = st.checkbox(
-                    "Structural Notes",
-                    True
-                )
-
-            st.subheader(
-                "DXF Drawing Information"
-            )
-
-            st.write(
-                "Project:",
-                project.get(
-                    "Project Name",
-                    "Structural Project"
-                )
-            )
-
-            st.write(
-                "Location:",
-                project.get(
-                    "Location",
-                    "Varanasi"
-                )
-            )
-
-            st.write(
-                "Structural System:",
-                project.get(
-                    "Structural System",
-                    "RCC Frame"
-                )
-            )
-
-            st.write(
-                "Nodes:",
-                len(
-                    model.get(
-                        "nodes",
-                        []
-                    )
-                )
-            )
-
-            st.write(
-                "Columns:",
-                len(
-                    model.get(
-                        "columns",
-                        []
-                    )
-                )
-            )
-
-            st.write(
-                "Beams:",
-                len(
-                    model.get(
-                        "beams",
-                        []
-                    )
-                )
-            )
-
-            st.write(
-                "Slabs:",
-                len(
-                    model.get(
-                        "slabs",
-                        []
-                    )
-                )
-            )
-
-            options = {
-
-                "grid":
-                    grid,
-
-                "columns":
-                    columns,
-
-                "beams":
-                    beams,
-
-                "slabs":
-                    slabs,
-
-                "foundation":
-                    foundation,
-
-                "schedule":
-                    schedule,
-
-                "notes":
-                    notes
-            }
-
-            if st.button(
-                "🏗️ GENERATE PROFESSIONAL DXF",
-                type="primary"
-            ):
-
-                try:
-
-                    dxf_bytes = create_dxf(
-                        project,
-                        model,
-                        options
-                    )
-
-                    st.session_state.drawing_data = {
-
-                        "generated":
-                            True,
-
-                        "date":
-                            datetime.now()
-                            .strftime(
-                                "%Y-%m-%d %H:%M:%S"
-                            ),
-
-                        "options":
-                            options,
-
-                        "format":
-                            "DXF",
-
-                        "layers": [
-
-                            "GRID",
-                            "COLUMN",
-                            "BEAM",
-                            "SLAB",
-                            "FOUNDATION",
-                            "REINFORCEMENT",
-                            "DIMENSION",
-                            "TEXT",
-                            "SECTION",
-                            "STAIR",
-                            "WALL",
-                            "OPENING",
-                            "CENTERLINE",
-                            "STRUCTURAL-NOTES",
-                            "BBS",
-                            "TITLEBLOCK"
-                        ]
-                    }
-
-                    st.success(
-                        "✅ DXF generated successfully."
-                    )
-
-                    st.download_button(
-                        "📥 DOWNLOAD STRUCTURAL DXF",
-                        dxf_bytes,
-                        file_name=
-                        "RAZA_STRUCTURAL_DRAWING_BUILD16.dxf",
-                        mime=
-                        "application/dxf"
-                    )
-
-                except Exception as error:
-
-                    st.error(
-                        "DXF generation failed."
-                    )
-
-                    st.code(
-                        str(error)
-                    )
-
-            if st.session_state.drawing_data:
-
-                st.subheader(
-                    "Generated Drawing Information"
-                )
-
-                st.dataframe(
-                    pd.DataFrame(
-                        [
-                            [
-                                "Format",
-                                st.session_state
-                                .drawing_data
-                                .get(
-                                    "format"
-                                )
-                            ],
-                            [
-                                "Generated",
-                                st.session_state
-                                .drawing_data
-                                .get(
-                                    "generated"
-                                )
-                            ],
-                            [
-                                "Date",
-                                st.session_state
-                                .drawing_data
-                                .get(
-                                    "date"
-                                )
-                            ]
-                        ],
-                        columns=[
-                            "Parameter",
-                            "Value"
-                        ]
-                    ),
-                    use_container_width=True
-                )
-
-                st.subheader(
-                    "DXF Layers"
-                )
-
-                st.dataframe(
-                    pd.DataFrame(
-                        {
-                            "Layer":
-                                st.session_state
-                                .drawing_data
-                                .get(
-                                    "layers",
-                                    []
-                                )
-                        }
-                    ),
-                    use_container_width=True
-                )
-
-                st.warning(
-                    "⚠️ This DXF is an automated preliminary "
-                    "structural drawing. Verify architectural "
-                    "dimensions, member sizes, reinforcement, "
-                    "openings, levels and design calculations "
-                    "before construction issue."
-                )
 
 
 # ============================================================
@@ -3219,5 +3570,5 @@ st.divider()
 st.caption(
     "RAZA STRUCTURAL AUTOMATION | "
     "RAZA CONSULTANCY ASSOCIATES — SHIVPUR VARANASI | "
-    "Automated preliminary engineering workflow"
-    )
+    "BUILD 17"
+        )
