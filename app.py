@@ -7,23 +7,24 @@ st.set_page_config(
     layout="wide"
 )
 
-# -----------------------------
-# SESSION DATA
-# -----------------------------
 if "project" not in st.session_state:
     st.session_state.project = None
 
-# -----------------------------
+
+# =========================
 # HEADER
-# -----------------------------
+# =========================
+
 st.title("🏗️ RAZA STRUCTURAL AUTOMATION")
 st.caption("RAZA CONSULTANCY ASSOCIATES — SHIVPUR VARANASI")
 
 st.divider()
 
-# -----------------------------
+
+# =========================
 # SIDEBAR
-# -----------------------------
+# =========================
+
 st.sidebar.title("MAIN MENU")
 
 menu = st.sidebar.radio(
@@ -40,72 +41,63 @@ menu = st.sidebar.radio(
     ]
 )
 
-# =========================================================
+
+# =========================
 # DASHBOARD
-# =========================================================
+# =========================
+
 if menu == "Dashboard":
 
-    st.header("📊 Structural Engineering Dashboard")
+    st.header("Structural Engineering Dashboard")
 
     if st.session_state.project:
-        p = st.session_state.project
 
-        st.success(f"Active Project: {p['project_name']}")
+        project = st.session_state.project
+
+        st.success(
+            "Active Project: " + project["project_name"]
+        )
 
         c1, c2, c3 = st.columns(3)
 
         with c1:
-            st.metric("Storeys", p["storeys"])
+            st.metric(
+                "Storeys",
+                project["storeys"]
+            )
 
         with c2:
-            st.metric("Concrete", p["concrete"])
+            st.metric(
+                "Concrete",
+                project["concrete"]
+            )
 
         with c3:
-            st.metric("Steel", p["steel"])
+            st.metric(
+                "Steel",
+                project["steel"]
+            )
 
     else:
+
         st.info("No project is currently loaded.")
 
-    st.subheader("🏗️ Engineering Workflow")
+    st.subheader("Engineering Workflow")
 
-    st.markdown("""
-    **Architecture Plan**
-    
-    ↓
-    
-    **Structural Layout**
-    
-    ↓
-    
-    **Load Calculation**
-    
-    ↓
-    
-    **Structural Analysis**
-    
-    ↓
-    
-    **RCC Design**
-    
-    ↓
-    
-    **Foundation Design**
-    
-    ↓
-    
-    **Safety / QC**
-    
-    ↓
-    
-    **DWG / DXF + BBS + BOQ + PDF Report**
-    """)
+    st.write(
+        "Architecture Plan → Structural Layout → "
+        "Loads → Analysis → RCC Design → Foundation "
+        "→ QC → Drawings → BOQ/BBS → Report"
+    )
 
-# =========================================================
+
+# =========================
 # NEW PROJECT
-# =========================================================
+# =========================
+
 elif menu == "New Project":
 
-    st.header("📁 New Structural Project")
+    st.header("New Structural Project")
 
     with st.form("project_form"):
 
@@ -114,6 +106,7 @@ elif menu == "New Project":
         c1, c2 = st.columns(2)
 
         with c1:
+
             project_name = st.text_input(
                 "Project Name *"
             )
@@ -139,6 +132,7 @@ elif menu == "New Project":
             )
 
         with c2:
+
             storeys = st.number_input(
                 "Number of Storeys",
                 min_value=1,
@@ -169,6 +163,7 @@ elif menu == "New Project":
         c1, c2 = st.columns(2)
 
         with c1:
+
             concrete = st.selectbox(
                 "Concrete Grade",
                 [
@@ -184,6 +179,7 @@ elif menu == "New Project":
             )
 
         with c2:
+
             steel = st.selectbox(
                 "Reinforcement Grade",
                 [
@@ -211,11 +207,12 @@ elif menu == "New Project":
 
         st.divider()
 
-        st.subheader("Foundation / Soil")
+        st.subheader("Soil and Foundation")
 
         c1, c2 = st.columns(2)
 
         with c1:
+
             soil_type = st.selectbox(
                 "Soil Type",
                 [
@@ -237,6 +234,7 @@ elif menu == "New Project":
             )
 
         with c2:
+
             water_table = st.number_input(
                 "Water Table Depth (m)",
                 min_value=0.0,
@@ -258,11 +256,12 @@ elif menu == "New Project":
 
         st.divider()
 
-        st.subheader("Seismic / Structural System")
+        st.subheader("Seismic and Structural System")
 
         c1, c2 = st.columns(2)
 
         with c1:
+
             seismic_zone = st.selectbox(
                 "Seismic Zone",
                 [
@@ -275,6 +274,7 @@ elif menu == "New Project":
             )
 
         with c2:
+
             structural_system = st.selectbox(
                 "Structural System",
                 [
@@ -289,18 +289,23 @@ elif menu == "New Project":
 
         st.divider()
 
-        submitted = st.form_submit_button(
-            "💾 SAVE PROJECT",
+        save_project = st.form_submit_button(
+            "SAVE PROJECT",
             use_container_width=True
         )
 
-    if submitted:
+    if save_project:
 
-        if not project_name.strip():
-            st.error("Please enter the Project Name.")
+        if project_name.strip() == "":
+
+            st.error(
+                "Please enter the Project Name."
+            )
+
         else:
 
             st.session_state.project = {
+
                 "project_name": project_name,
                 "client": client,
                 "location": location,
@@ -320,77 +325,137 @@ elif menu == "New Project":
             }
 
             st.success(
-                f"Project '{project_name}' saved successfully."
+                "Project saved successfully."
             )
 
             st.info(
-                "This project data will be used by the upcoming "
-                "Load, RCC Design, Analysis and Foundation modules."
+                "Project data is now available to the "
+                "engineering modules."
             )
 
-# =========================================================
+
+# =========================
 # PROJECT SUMMARY
-# =========================================================
+# =========================
+
 elif menu == "Project Summary":
 
-    st.header("📋 Project Summary")
+    st.header("Project Summary")
 
-    if not st.session_state.project:
+    if st.session_state.project is None:
 
-        st.warning("No project has been created yet.")
+        st.warning(
+            "No project has been created yet."
+        )
 
     else:
 
-        p = st.session_state.project
+        project = st.session_state.project
 
         st.success(
-            f"ACTIVE PROJECT: {p['project_name']}"
+            "ACTIVE PROJECT: "
+            + project["project_name"]
         )
 
         st.subheader("Project Information")
 
-        data = {
-            "Project Name": p["project_name"],
-            "Client": p["client"],
-            "Location": p["location"],
-            "Building Use": p["building_use"],
-            "Storeys": p["storeys"],
-            "Floor Height": f"{p['floor_height_m']} m",
-            "Total Height": f"{p['total_height_m']} m",
-            "Concrete": p["concrete"],
-            "Steel": p["steel"],
-            "Exposure": p["exposure"],
-            "Soil": p["soil_type"],
-            "SBC": f"{p['sbc_kn_m2']} kN/m²",
-            "Water Table": f"{p['water_table_m']} m",
-            "Foundation": p["foundation_type"],
-            "Seismic Zone": p["seismic_zone"],
-            "Structural System": p["structural_system"]
-        }
+        st.write(
+            "Client:",
+            project["client"]
+        )
 
-        st.table(data)
+        st.write(
+            "Location:",
+            project["location"]
+        )
 
-        project_json = json.dumps(
-            p,
-            indent=4
+        st.write(
+            "Building Use:",
+            project["building_use"]
+        )
+
+        st.write(
+            "Storeys:",
+            project["storeys"]
+        )
+
+        st.write(
+            "Floor Height:",
+            str(project["floor_height_m"]) + " m"
+        )
+
+        st.write(
+            "Total Height:",
+            str(project["total_height_m"]) + " m"
+        )
+
+        st.write(
+            "Concrete:",
+            project["concrete"]
+        )
+
+        st.write(
+            "Steel:",
+            project["steel"]
+        )
+
+        st.write(
+            "Exposure:",
+            project["exposure"]
+        )
+
+        st.write(
+            "Soil:",
+            project["soil_type"]
+        )
+
+        st.write(
+            "SBC:",
+            str(project["sbc_kn_m2"]) + " kN/m²"
+        )
+
+        st.write(
+            "Water Table:",
+            str(project["water_table_m"]) + " m"
+        )
+
+        st.write(
+            "Foundation:",
+            project["foundation_type"]
+        )
+
+        st.write(
+            "Seismic Zone:",
+            project["seismic_zone"]
+        )
+
+        st.write(
+            "Structural System:",
+            project["structural_system"]
         )
 
         st.download_button(
-            "⬇️ Download Project Data",
-            project_json,
+            "Download Project JSON",
+            data=json.dumps(
+                project,
+                indent=4
+            ),
             file_name="raza_project.json",
             mime="application/json"
         )
 
-# =========================================================
+
+# =========================
 # RCC DESIGN
-# =========================================================
+# =========================
+
 elif menu == "RCC Design":
 
-    st.header("🧱 RCC DESIGN")
+    st.header("RCC DESIGN")
 
     st.info(
-        "RCC calculation engines will be connected here."
+        "RCC design engines will be connected "
+        "after the project database."
     )
 
     st.button("Beam Design")
@@ -398,61 +463,78 @@ elif menu == "RCC Design":
     st.button("Column Design")
     st.button("Footing Design")
 
-# =========================================================
+
+# =========================
 # ANALYSIS
-# =========================================================
+# =========================
+
 elif menu == "Analysis":
 
-    st.header("📊 STRUCTURAL ANALYSIS")
+    st.header("STRUCTURAL ANALYSIS")
 
     st.info(
-        "Load calculation and structural analysis engine "
-        "will be connected here."
+        "Load and structural analysis engines "
+        "will be added in the next build."
     )
 
     st.button("Load Calculator")
     st.button("Structural Model")
     st.button("Safety / QC Check")
 
-# =========================================================
+
+# =========================
 # DRAWINGS
-# =========================================================
+# =========================
+
 elif menu == "Drawings":
 
-    st.header("📐 STRUCTURAL DRAWINGS")
+    st.header("STRUCTURAL DRAWINGS")
 
     st.info(
-        "Automatic structural drawing generation will be "
-        "added after the design engine."
+        "Automatic structural drawings will be "
+        "connected after the design engine."
     )
 
-    st.write("Planned outputs:")
-    st.write("• Foundation Layout")
-    st.write("• Column Layout")
-    st.write("• Beam Layout")
-    st.write("• Slab Reinforcement")
-    st.write("• Staircase Details")
-    st.write("• Sections")
-    st.write("• DXF / DWG")
+    st.write("Foundation Layout")
+    st.write("Column Layout")
+    st.write("Beam Layout")
+    st.write("Slab Reinforcement")
+    st.write("Staircase Details")
+    st.write("Sections")
+    st.write("DXF / DWG")
 
-# =========================================================
+
+# =========================
 # BOQ / BBS
-# =========================================================
+# =========================
+
 elif menu == "BOQ / BBS":
 
-    st.header("📊 BOQ / BBS")
+    st.header("BOQ / BBS")
 
     st.info(
-        "Quantity and Bar Bending Schedule engine will be "
-        "connected after structural design."
+        "BOQ and Bar Bending Schedule will be "
+        "generated from verified design results."
     )
 
-# =========================================================
+
+# =========================
 # REPORTS
-# =========================================================
+# =========================
+
 elif menu == "Reports":
 
-    st.header("📄 ENGINEERING REPORT")
+    st.header("ENGINEERING REPORT")
 
     st.info(
-        "Final PDF structural
+        "Final PDF structural calculation report "
+        "will be generated from verified results."
+    )
+
+
+st.divider()
+
+st.caption(
+    "RAZA STRUCTURAL AUTOMATION | "
+    "Engineer-Controlled Design Workflow"
+        )
