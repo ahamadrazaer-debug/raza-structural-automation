@@ -1,10 +1,11 @@
 import streamlit as st
 import math
 import json
+import numpy as np
 
 # ============================================================
 # RAZA STRUCTURAL AUTOMATION
-# BUILD 05 - STRUCTURAL MODEL ENGINE
+# BUILD 06 - STRUCTURAL ANALYSIS ENGINE
 # ============================================================
 
 st.set_page_config(
@@ -14,26 +15,18 @@ st.set_page_config(
 )
 
 # ============================================================
-# MATERIAL DATABASE
+# DATABASE
 # ============================================================
 
 CONCRETE = {
-    "M20": 20,
-    "M25": 25,
-    "M30": 30,
-    "M35": 35,
-    "M40": 40,
-    "M45": 45,
-    "M50": 50
+    "M20": 20, "M25": 25, "M30": 30,
+    "M35": 35, "M40": 40, "M45": 45, "M50": 50
 }
 
 STEEL = {
-    "Fe415": 415,
-    "Fe415D": 415,
-    "Fe500": 500,
-    "Fe500D": 500,
-    "Fe550": 550,
-    "Fe550D": 550,
+    "Fe415": 415, "Fe415D": 415,
+    "Fe500": 500, "Fe500D": 500,
+    "Fe550": 550, "Fe550D": 550,
     "Fe600": 600
 }
 
@@ -52,6 +45,9 @@ if "load_data" not in st.session_state:
 if "structural_model" not in st.session_state:
     st.session_state.structural_model = {}
 
+if "analysis_results" not in st.session_state:
+    st.session_state.analysis_results = {}
+
 # ============================================================
 # SIDEBAR
 # ============================================================
@@ -69,8 +65,8 @@ menu = st.sidebar.radio(
         "Material Database",
         "Load Engine",
         "Structural Model",
+        "Analysis Engine",
         "RCC Design",
-        "Analysis",
         "Drawings",
         "BOQ / BBS",
         "Reports"
@@ -84,51 +80,51 @@ menu = st.sidebar.radio(
 if menu == "Dashboard":
 
     st.title("🏗️ RAZA STRUCTURAL AUTOMATION")
-    st.subheader("BUILD 05 — Structural Model Engine")
+    st.subheader("BUILD 06 — Structural Analysis Engine")
 
     st.success(
-        "BUILD 01 + BUILD 02 + BUILD 03 + BUILD 04 + BUILD 05 Loaded"
+        "BUILD 01 → BUILD 06 loaded successfully"
     )
 
-    c1, c2, c3, c4 = st.columns(4)
+    a, b, c, d = st.columns(4)
 
-    with c1:
+    with a:
         st.metric("Project", "Ready")
 
-    with c2:
-        st.metric("Materials", "Ready")
-
-    with c3:
+    with b:
         st.metric("Loads", "Ready")
 
-    with c4:
-        st.metric("Structural Model", "BUILD 05")
+    with c:
+        st.metric("Model", "Ready")
+
+    with d:
+        st.metric("Analysis", "BUILD 06")
 
     st.divider()
 
     st.markdown("""
-    ### Structural Automation Workflow
+    ### Current Engineering Workflow
 
     **Architecture**
-    ↓  
+    ↓
     **Project Data**
-    ↓  
-    **Materials**
-    ↓  
-    **Loads**
-    ↓  
+    ↓
+    **Material Database**
+    ↓
+    **Load Engine**
+    ↓
     **Structural Model**
-    ↓  
-    **Analysis**
-    ↓  
+    ↓
+    **Analysis Engine**
+    ↓
     **RCC Design**
-    ↓  
+    ↓
     **Foundation**
-    ↓  
+    ↓
     **Drawings**
-    ↓  
+    ↓
     **BOQ / BBS**
-    ↓  
+    ↓
     **Final Report**
     """)
 
@@ -140,27 +136,27 @@ elif menu == "New Project":
 
     st.title("📋 New Project")
 
-    col1, col2 = st.columns(2)
+    c1, c2 = st.columns(2)
 
-    with col1:
+    with c1:
 
         project_name = st.text_input(
             "Project Name",
-            value=st.session_state.project.get(
+            st.session_state.project.get(
                 "project_name", ""
             )
         )
 
         client = st.text_input(
             "Client",
-            value=st.session_state.project.get(
+            st.session_state.project.get(
                 "client", ""
             )
         )
 
         location = st.text_input(
             "Location",
-            value=st.session_state.project.get(
+            st.session_state.project.get(
                 "location", ""
             )
         )
@@ -174,97 +170,65 @@ elif menu == "New Project":
                 "Institutional",
                 "Industrial",
                 "Other"
-            ],
-            index=0
+            ]
         )
 
         storeys = st.number_input(
             "Number of Storeys",
-            min_value=1,
-            max_value=100,
-            value=int(
-                st.session_state.project.get(
-                    "storeys", 1
-                )
-            )
+            1, 100,
+            int(st.session_state.project.get("storeys", 2))
         )
 
         floor_height = st.number_input(
             "Typical Floor Height (m)",
-            min_value=2.0,
-            max_value=10.0,
-            value=float(
-                st.session_state.project.get(
-                    "floor_height", 3.0
-                )
-            ),
+            2.0, 10.0,
+            float(st.session_state.project.get("floor_height", 3.0)),
             step=0.1
         )
 
-    with col2:
+    with c2:
 
         concrete_grade = st.selectbox(
             "Concrete Grade",
-            list(CONCRETE.keys()),
+            list(CONCRETE),
             index=1
         )
 
         steel_grade = st.selectbox(
             "Reinforcement Grade",
-            list(STEEL.keys()),
+            list(STEEL),
             index=2
         )
 
         exposure = st.selectbox(
             "Exposure Condition",
-            [
-                "Mild",
-                "Moderate",
-                "Severe",
-                "Very Severe",
-                "Extreme"
-            ]
+            ["Mild", "Moderate", "Severe",
+             "Very Severe", "Extreme"]
         )
 
         soil_type = st.selectbox(
             "Soil Type",
-            [
-                "Sand",
-                "Clay",
-                "Silty Soil",
-                "Rock",
-                "Mixed Soil",
-                "Other"
-            ]
+            ["Sand", "Clay", "Silty Soil",
+             "Rock", "Mixed Soil", "Other"]
         )
 
         sbc = st.number_input(
             "Assumed SBC (kN/m²)",
-            min_value=10.0,
-            max_value=2000.0,
-            value=float(
-                st.session_state.project.get(
-                    "sbc", 150.0
-                )
-            ),
+            10.0, 2000.0,
+            float(st.session_state.project.get("sbc", 150.0)),
             step=5.0
         )
 
         water_table = st.number_input(
             "Water Table Depth (m)",
-            min_value=0.0,
-            max_value=100.0,
-            value=float(
-                st.session_state.project.get(
-                    "water_table", 5.0
-                )
-            ),
+            0.0, 100.0,
+            float(st.session_state.project.get("water_table", 5.0)),
             step=0.5
         )
 
-    c1, c2 = st.columns(2)
+    c3, c4 = st.columns(2)
 
-    with c1:
+    with c3:
 
         foundation_type = st.selectbox(
             "Foundation Type",
@@ -282,7 +246,7 @@ elif menu == "New Project":
             ["II", "III", "IV", "V"]
         )
 
-    with c2:
+    with c4:
 
         structural_system = st.selectbox(
             "Structural System",
@@ -302,7 +266,7 @@ elif menu == "New Project":
             "client": client,
             "location": location,
             "building_use": building_use,
-            "storeys": storeys,
+            "storeys": int(storeys),
             "floor_height": floor_height,
             "building_height": storeys * floor_height,
             "concrete_grade": concrete_grade,
@@ -328,7 +292,7 @@ elif menu == "Project Summary":
 
     if not st.session_state.project:
 
-        st.warning("No project data found.")
+        st.warning("Create a project first.")
 
     else:
 
@@ -340,46 +304,42 @@ elif menu == "Project Summary":
 
             st.subheader("Project")
 
-            st.write("**Project Name:**", p.get("project_name", "-"))
-            st.write("**Client:**", p.get("client", "-"))
-            st.write("**Location:**", p.get("location", "-"))
-            st.write("**Building Use:**", p.get("building_use", "-"))
-            st.write("**Storeys:**", p.get("storeys", "-"))
-            st.write(
-                "**Building Height:**",
-                f'{p.get("building_height", 0):.2f} m'
-            )
+            for key in [
+                "project_name",
+                "client",
+                "location",
+                "building_use",
+                "storeys",
+                "building_height"
+            ]:
+                st.write(
+                    f"**{key.replace('_', ' ').title()}:**",
+                    p.get(key, "-")
+                )
 
         with c2:
 
             st.subheader("Structural Data")
 
-            st.write("**Concrete:**", p.get("concrete_grade", "-"))
-            st.write("**Steel:**", p.get("steel_grade", "-"))
-            st.write("**Soil:**", p.get("soil_type", "-"))
-            st.write(
-                "**SBC:**",
-                f'{p.get("sbc", 0):.2f} kN/m²'
-            )
-            st.write(
-                "**Foundation:**",
-                p.get("foundation_type", "-")
-            )
-            st.write(
-                "**Seismic Zone:**",
-                p.get("seismic_zone", "-")
-            )
-
-        st.divider()
+            for key in [
+                "concrete_grade",
+                "steel_grade",
+                "soil_type",
+                "sbc",
+                "foundation_type",
+                "seismic_zone",
+                "structural_system"
+            ]:
+                st.write(
+                    f"**{key.replace('_', ' ').title()}:**",
+                    p.get(key, "-")
+                )
 
         st.download_button(
             "⬇️ Download Project JSON",
-            data=json.dumps(
-                p,
-                indent=4
-            ),
-            file_name="project_data.json",
-            mime="application/json"
+            json.dumps(p, indent=4),
+            "project_data.json",
+            "application/json"
         )
 
 # ============================================================
@@ -390,29 +350,27 @@ elif menu == "Material Database":
 
     st.title("🧱 Material Database")
 
-    st.subheader("Concrete")
+    st.subheader("Concrete Grades")
 
     st.table([
         {
-            "Grade": grade,
-            "fck (MPa)": value,
-            "Reference": "IS 456"
+            "Grade": k,
+            "fck (MPa)": v,
+            "Code": "IS 456"
         }
-        for grade, value in CONCRETE.items()
+        for k, v in CONCRETE.items()
     ])
 
-    st.subheader("Reinforcement")
+    st.subheader("Steel Grades")
 
     st.table([
         {
-            "Grade": grade,
-            "fy (MPa)": value,
-            "Reference": "IS 1786"
+            "Grade": k,
+            "fy (MPa)": v,
+            "Code": "IS 1786"
         }
-        for grade, value in STEEL.items()
+        for k, v in STEEL.items()
     ])
-
-    st.divider()
 
     st.subheader("🔩 Bar Area Calculator")
 
@@ -423,27 +381,20 @@ elif menu == "Material Database":
 
     n = st.number_input(
         "Number of Bars",
-        min_value=1,
-        max_value=100,
-        value=4
+        1, 100, 4
     )
 
-    area = math.pi * d ** 2 / 4
-    total = area * n
+    area = math.pi * d * d / 4
 
-    c1, c2 = st.columns(2)
+    st.metric(
+        "Area / Bar",
+        f"{area:.2f} mm²"
+    )
 
-    with c1:
-        st.metric(
-            "Area / Bar",
-            f"{area:.2f} mm²"
-        )
-
-    with c2:
-        st.metric(
-            "Total Ast",
-            f"{total:.2f} mm²"
-        )
+    st.metric(
+        "Total Ast",
+        f"{area*n:.2f} mm²"
+    )
 
 # ============================================================
 # LOAD ENGINE
@@ -461,915 +412,795 @@ elif menu == "Load Engine":
 
         p = st.session_state.project
 
-        st.success("Load Engine active.")
+        slab_t = st.number_input(
+            "Slab Thickness (mm)",
+            75.0, 1000.0, 150.0, step=5.0
+        )
 
-        st.subheader("Slab Load")
+        concrete_wt = st.number_input(
+            "Concrete Unit Weight (kN/m³)",
+            15.0, 30.0, 25.0, step=0.5
+        )
+
+        floor_finish = st.number_input(
+            "Floor Finish (kN/m²)",
+            0.0, 10.0, 1.0, step=0.1
+        )
+
+        ceiling = st.number_input(
+            "Ceiling/Plaster (kN/m²)",
+            0.0, 5.0, 0.5, step=0.1
+        )
+
+        live = st.number_input(
+            "Live Load (kN/m²)",
+            0.0, 20.0, 2.0, step=0.1
+        )
+
+        slab_self = slab_t / 1000 * concrete_wt
+
+        dead = slab_self + floor_finish + ceiling
+
+        service = dead + live
 
         c1, c2, c3 = st.columns(3)
 
         with c1:
-
-            slab_thickness = st.number_input(
-                "Slab Thickness (mm)",
-                min_value=75.0,
-                max_value=1000.0,
-                value=150.0,
-                step=5.0
+            st.metric(
+                "Slab Self Weight",
+                f"{slab_self:.3f} kN/m²"
             )
 
         with c2:
-
-            concrete_density = st.number_input(
-                "Concrete Unit Weight (kN/m³)",
-                min_value=15.0,
-                max_value=30.0,
-                value=25.0,
-                step=0.5
+            st.metric(
+                "Dead Load",
+                f"{dead:.3f} kN/m²"
             )
 
         with c3:
-
-            slab_self_weight = (
-                slab_thickness / 1000
-            ) * concrete_density
-
-            st.metric(
-                "Slab Self Weight",
-                f"{slab_self_weight:.3f} kN/m²"
-            )
-
-        floor_finish = st.number_input(
-            "Floor Finish Load (kN/m²)",
-            min_value=0.0,
-            max_value=10.0,
-            value=1.0,
-            step=0.1
-        )
-
-        ceiling_load = st.number_input(
-            "Ceiling / Plaster Load (kN/m²)",
-            min_value=0.0,
-            max_value=5.0,
-            value=0.5,
-            step=0.1
-        )
-
-        live_load = st.number_input(
-            "Live Load (kN/m²)",
-            min_value=0.0,
-            max_value=20.0,
-            value=2.0,
-            step=0.1
-        )
-
-        st.subheader("Wall Load")
-
-        wall_thickness = st.number_input(
-            "Wall Thickness (mm)",
-            min_value=50.0,
-            max_value=1000.0,
-            value=230.0,
-            step=10.0
-        )
-
-        wall_height = st.number_input(
-            "Wall Height (m)",
-            min_value=0.5,
-            max_value=10.0,
-            value=float(
-                p.get("floor_height", 3.0)
-            ),
-            step=0.1
-        )
-
-        wall_density = st.number_input(
-            "Masonry Unit Weight (kN/m³)",
-            min_value=5.0,
-            max_value=30.0,
-            value=20.0,
-            step=0.5
-        )
-
-        wall_load = (
-            wall_thickness / 1000
-        ) * wall_height * wall_density
-
-        st.metric(
-            "Wall Load",
-            f"{wall_load:.3f} kN/m"
-        )
-
-        st.subheader("Beam")
-
-        beam_width = st.number_input(
-            "Beam Width (mm)",
-            min_value=100.0,
-            max_value=1500.0,
-            value=230.0,
-            step=10.0
-        )
-
-        beam_depth = st.number_input(
-            "Beam Depth (mm)",
-            min_value=150.0,
-            max_value=2000.0,
-            value=450.0,
-            step=10.0
-        )
-
-        beam_weight = (
-            beam_width / 1000
-        ) * (
-            beam_depth / 1000
-        ) * concrete_density
-
-        st.metric(
-            "Beam Self Weight",
-            f"{beam_weight:.3f} kN/m"
-        )
-
-        dead_load = (
-            slab_self_weight
-            + floor_finish
-            + ceiling_load
-        )
-
-        service_load = dead_load + live_load
-
-        st.divider()
-
-        c1, c2 = st.columns(2)
-
-        with c1:
-            st.metric(
-                "Dead Load",
-                f"{dead_load:.3f} kN/m²"
-            )
-
-        with c2:
             st.metric(
                 "Service Load",
-                f"{service_load:.3f} kN/m²"
+                f"{service:.3f} kN/m²"
             )
-
-        st.info(
-            "Load values must be verified against the applicable "
-            "IS 875 provisions before final design."
-        )
 
         if st.button("💾 Save Load Data", type="primary"):
 
             st.session_state.load_data = {
-                "slab_self_weight": slab_self_weight,
+                "slab_self_weight": slab_self,
                 "floor_finish": floor_finish,
-                "ceiling_load": ceiling_load,
-                "live_load": live_load,
-                "dead_load": dead_load,
-                "service_load": service_load,
-                "wall_load": wall_load,
-                "beam_weight": beam_weight
+                "ceiling": ceiling,
+                "dead_load": dead,
+                "live_load": live,
+                "service_load": service
             }
 
             st.success("Load data saved.")
 
 # ============================================================
-# BUILD 05 - STRUCTURAL MODEL
+# STRUCTURAL MODEL
 # ============================================================
 
 elif menu == "Structural Model":
 
-    st.title("🏗️ BUILD 05 — STRUCTURAL MODEL ENGINE")
+    st.title("🏗️ BUILD 05 — Structural Model")
 
     if not st.session_state.project:
 
-        st.warning(
-            "Please create and save a project first."
-        )
+        st.warning("Create a project first.")
 
     else:
 
         p = st.session_state.project
 
-        st.success(
-            "Structural Model Engine is active."
+        nx = st.number_input(
+            "Number of X Grids",
+            2, 20, 4
         )
 
-        st.markdown("""
-        ### Model Workflow
-
-        **Grid → Nodes → Columns → Beams → Slabs → Supports → Load Path**
-        """)
-
-        st.divider()
-
-        # ----------------------------------------------------
-        # GRID INPUT
-        # ----------------------------------------------------
-
-        st.subheader("1️⃣ Grid Definition")
-
-        c1, c2, c3 = st.columns(3)
-
-        with c1:
-
-            num_x = st.number_input(
-                "Number of X Grids",
-                min_value=2,
-                max_value=30,
-                value=4
-            )
-
-        with c2:
-
-            num_y = st.number_input(
-                "Number of Y Grids",
-                min_value=2,
-                max_value=30,
-                value=4
-            )
-
-        with c3:
-
-            grid_spacing_x = st.number_input(
-                "Typical X Grid Spacing (m)",
-                min_value=1.0,
-                max_value=30.0,
-                value=4.0,
-                step=0.1
-            )
-
-        grid_spacing_y = st.number_input(
-            "Typical Y Grid Spacing (m)",
-            min_value=1.0,
-            max_value=30.0,
-            value=4.0,
-            step=0.1
+        ny = st.number_input(
+            "Number of Y Grids",
+            2, 20, 4
         )
 
-        x_coords = [
-            round(i * grid_spacing_x, 3)
-            for i in range(int(num_x))
-        ]
-
-        y_coords = [
-            round(i * grid_spacing_y, 3)
-            for i in range(int(num_y))
-        ]
-
-        st.write("**X Grid Coordinates:**", x_coords)
-        st.write("**Y Grid Coordinates:**", y_coords)
-
-        # ----------------------------------------------------
-        # STOREY INPUT
-        # ----------------------------------------------------
-
-        st.subheader("2️⃣ Storey Definition")
-
-        num_storeys = int(
-            p.get("storeys", 1)
+        sx = st.number_input(
+            "X Grid Spacing (m)",
+            1.0, 20.0, 4.0
         )
 
-        floor_height = float(
+        sy = st.number_input(
+            "Y Grid Spacing (m)",
+            1.0, 20.0, 4.0
+        )
+
+        storeys = int(
+            p.get("storeys", 2)
+        )
+
+        h = float(
             p.get("floor_height", 3.0)
         )
-
-        storey_names = ["Ground Floor"]
-
-        for i in range(1, num_storeys + 1):
-            storey_names.append(
-                f"Floor {i}"
-            )
-
-        storey_elevations = [
-            round(i * floor_height, 3)
-            for i in range(num_storeys + 1)
-        ]
-
-        storey_table = []
-
-        for i, name in enumerate(storey_names):
-
-            storey_table.append({
-                "Storey": name,
-                "Elevation (m)": storey_elevations[i]
-            })
-
-        st.table(storey_table)
-
-        # ----------------------------------------------------
-        # MEMBER SIZES
-        # ----------------------------------------------------
-
-        st.subheader("3️⃣ Preliminary Member Sizes")
-
-        c1, c2, c3 = st.columns(3)
-
-        with c1:
-
-            column_b = st.number_input(
-                "Column Width (mm)",
-                min_value=150,
-                max_value=1500,
-                value=300,
-                step=10
-            )
-
-        with c2:
-
-            column_d = st.number_input(
-                "Column Depth (mm)",
-                min_value=150,
-                max_value=1500,
-                value=300,
-                step=10
-            )
-
-        with c3:
-
-            beam_b = st.number_input(
-                "Beam Width (mm)",
-                min_value=150,
-                max_value=1000,
-                value=230,
-                step=10
-            )
-
-        beam_d = st.number_input(
-            "Beam Depth (mm)",
-            min_value=200,
-            max_value=1500,
-            value=450,
-            step=10
-        )
-
-        slab_t = st.number_input(
-            "Slab Thickness (mm)",
-            min_value=75,
-            max_value=500,
-            value=150,
-            step=5
-        )
-
-        # ----------------------------------------------------
-        # NODE GENERATION
-        # ----------------------------------------------------
-
-        st.subheader("4️⃣ Generate Structural Nodes")
 
         nodes = []
 
         node_id = 1
 
-        for level in range(num_storeys + 1):
+        for level in range(storeys + 1):
 
-            z = storey_elevations[level]
+            for ix in range(int(nx)):
 
-            for ix, x in enumerate(x_coords):
-
-                for iy, y in enumerate(y_coords):
+                for iy in range(int(ny)):
 
                     nodes.append({
                         "id": node_id,
-                        "grid_x": ix + 1,
-                        "grid_y": iy + 1,
-                        "x": x,
-                        "y": y,
-                        "z": z,
-                        "storey": level
+                        "x": ix * sx,
+                        "y": iy * sy,
+                        "z": level * h,
+                        "level": level
                     })
 
                     node_id += 1
 
-        st.write(
-            f"Generated **{len(nodes)} structural nodes**."
-        )
-
-        if nodes:
-
-            st.dataframe(
-                nodes[:min(20, len(nodes))],
-                use_container_width=True
-            )
-
-        # ----------------------------------------------------
-        # NODE ID FUNCTION
-        # ----------------------------------------------------
-
-        def get_node_id(
-            level,
-            ix,
-            iy,
-            nx,
-            ny
-        ):
+        def nid(level, ix, iy):
 
             return (
-                level * nx * ny
-                + ix * ny
+                level * int(nx) * int(ny)
+                + ix * int(ny)
                 + iy
                 + 1
             )
 
-        # ----------------------------------------------------
-        # COLUMN GENERATION
-        # ----------------------------------------------------
-
-        st.subheader("5️⃣ Generate Columns")
-
         columns = []
 
-        member_id = 1
+        for level in range(storeys):
 
-        for level in range(num_storeys):
+            for ix in range(int(nx)):
 
-            for ix in range(int(num_x)):
-
-                for iy in range(int(num_y)):
-
-                    start_node = get_node_id(
-                        level,
-                        ix,
-                        iy,
-                        int(num_x),
-                        int(num_y)
-                    )
-
-                    end_node = get_node_id(
-                        level + 1,
-                        ix,
-                        iy,
-                        int(num_x),
-                        int(num_y)
-                    )
+                for iy in range(int(ny)):
 
                     columns.append({
-                        "id": f"C{member_id}",
-                        "type": "COLUMN",
-                        "i_node": start_node,
-                        "j_node": end_node,
-                        "section": (
-                            f"{column_b}x{column_d} mm"
-                        ),
-                        "storey": level + 1
+                        "id": f"C{len(columns)+1}",
+                        "i": nid(level, ix, iy),
+                        "j": nid(level+1, ix, iy),
+                        "type": "COLUMN"
                     })
-
-                    member_id += 1
-
-        st.write(
-            f"Generated **{len(columns)} columns**."
-        )
-
-        # ----------------------------------------------------
-        # BEAM GENERATION
-        # ----------------------------------------------------
-
-        st.subheader("6️⃣ Generate Beams")
 
         beams = []
 
-        beam_id = 1
+        for level in range(1, storeys + 1):
 
-        for level in range(1, num_storeys + 1):
+            for ix in range(int(nx)-1):
 
-            # X direction beams
-            for ix in range(int(num_x) - 1):
-
-                for iy in range(int(num_y)):
-
-                    start_node = get_node_id(
-                        level,
-                        ix,
-                        iy,
-                        int(num_x),
-                        int(num_y)
-                    )
-
-                    end_node = get_node_id(
-                        level,
-                        ix + 1,
-                        iy,
-                        int(num_x),
-                        int(num_y)
-                    )
+                for iy in range(int(ny)):
 
                     beams.append({
-                        "id": f"BX{beam_id}",
+                        "id": f"BX{len(beams)+1}",
+                        "i": nid(level, ix, iy),
+                        "j": nid(level, ix+1, iy),
                         "type": "BEAM",
                         "direction": "X",
-                        "i_node": start_node,
-                        "j_node": end_node,
-                        "section": (
-                            f"{beam_b}x{beam_d} mm"
-                        ),
-                        "storey": level
+                        "span": sx
                     })
 
-                    beam_id += 1
+            for ix in range(int(nx)):
 
-            # Y direction beams
-            for ix in range(int(num_x)):
-
-                for iy in range(int(num_y) - 1):
-
-                    start_node = get_node_id(
-                        level,
-                        ix,
-                        iy,
-                        int(num_x),
-                        int(num_y)
-                    )
-
-                    end_node = get_node_id(
-                        level,
-                        ix,
-                        iy + 1,
-                        int(num_x),
-                        int(num_y)
-                    )
+                for iy in range(int(ny)-1):
 
                     beams.append({
-                        "id": f"BY{beam_id}",
+                        "id": f"BY{len(beams)+1}",
+                        "i": nid(level, ix, iy),
+                        "j": nid(level, ix, iy+1),
                         "type": "BEAM",
                         "direction": "Y",
-                        "i_node": start_node,
-                        "j_node": end_node,
-                        "section": (
-                            f"{beam_b}x{beam_d} mm"
-                        ),
-                        "storey": level
+                        "span": sy
                     })
-
-                    beam_id += 1
-
-        st.write(
-            f"Generated **{len(beams)} beams**."
-        )
-
-        # ----------------------------------------------------
-        # SLAB PANEL GENERATION
-        # ----------------------------------------------------
-
-        st.subheader("7️⃣ Generate Slab Panels")
 
         slabs = []
 
-        slab_id = 1
+        for level in range(1, storeys+1):
 
-        for level in range(1, num_storeys + 1):
+            for ix in range(int(nx)-1):
 
-            for ix in range(int(num_x) - 1):
-
-                for iy in range(int(num_y) - 1):
-
-                    n1 = get_node_id(
-                        level,
-                        ix,
-                        iy,
-                        int(num_x),
-                        int(num_y)
-                    )
-
-                    n2 = get_node_id(
-                        level,
-                        ix + 1,
-                        iy,
-                        int(num_x),
-                        int(num_y)
-                    )
-
-                    n3 = get_node_id(
-                        level,
-                        ix + 1,
-                        iy + 1,
-                        int(num_x),
-                        int(num_y)
-                    )
-
-                    n4 = get_node_id(
-                        level,
-                        ix,
-                        iy + 1,
-                        int(num_x),
-                        int(num_y)
-                    )
-
-                    lx = grid_spacing_x
-                    ly = grid_spacing_y
+                for iy in range(int(ny)-1):
 
                     slabs.append({
-                        "id": f"S{slab_id}",
-                        "type": "SLAB",
-                        "storey": level,
-                        "nodes": [
-                            n1,
-                            n2,
-                            n3,
-                            n4
-                        ],
-                        "lx_m": lx,
-                        "ly_m": ly,
-                        "thickness_mm": slab_t
+                        "id": f"S{len(slabs)+1}",
+                        "level": level,
+                        "lx": sx,
+                        "ly": sy
                     })
 
-                    slab_id += 1
+        st.write("Nodes:", len(nodes))
+        st.write("Columns:", len(columns))
+        st.write("Beams:", len(beams))
+        st.write("Slabs:", len(slabs))
 
-        st.write(
-            f"Generated **{len(slabs)} slab panels**."
-        )
-
-        # ----------------------------------------------------
-        # SUPPORTS
-        # ----------------------------------------------------
-
-        st.subheader("8️⃣ Foundation Supports")
-
-        supports = []
-
-        for ix in range(int(num_x)):
-
-            for iy in range(int(num_y)):
-
-                supports.append({
-                    "node": get_node_id(
-                        0,
-                        ix,
-                        iy,
-                        int(num_x),
-                        int(num_y)
-                    ),
-                    "type": "FIXED",
-                    "ux": 1,
-                    "uy": 1,
-                    "uz": 1,
-                    "rx": 1,
-                    "ry": 1,
-                    "rz": 1
-                })
-
-        st.write(
-            f"Generated **{len(supports)} foundation supports**."
-        )
-
-        # ----------------------------------------------------
-        # MODEL QC
-        # ----------------------------------------------------
-
-        st.divider()
-
-        st.subheader("9️⃣ Structural Model QC")
-
-        node_ids = {
-            node["id"]
-            for node in nodes
+        st.session_state.structural_model = {
+            "nodes": nodes,
+            "columns": columns,
+            "beams": beams,
+            "slabs": slabs,
+            "nx": int(nx),
+            "ny": int(ny),
+            "sx": sx,
+            "sy": sy,
+            "storeys": storeys,
+            "height": h
         }
 
-        qc_errors = []
-        qc_warnings = []
+        st.success("Structural model ready.")
 
-        # Column connectivity
-        for member in columns:
+# ============================================================
+# BUILD 06 ANALYSIS ENGINE
+# ============================================================
 
-            if member["i_node"] not in node_ids:
-                qc_errors.append(
-                    f'{member["id"]}: i-node missing'
-                )
+elif menu == "Analysis Engine":
 
-            if member["j_node"] not in node_ids:
-                qc_errors.append(
-                    f'{member["id"]}: j-node missing'
-                )
+    st.title("📐 BUILD 06 — STRUCTURAL ANALYSIS ENGINE")
 
-            if member["i_node"] == member["j_node"]:
-                qc_errors.append(
-                    f'{member["id"]}: zero-length column'
-                )
+    if not st.session_state.structural_model:
 
-        # Beam connectivity
-        for member in beams:
+        st.warning(
+            "First generate the Structural Model in BUILD 05."
+        )
 
-            if member["i_node"] not in node_ids:
-                qc_errors.append(
-                    f'{member["id"]}: i-node missing'
-                )
+    elif not st.session_state.load_data:
 
-            if member["j_node"] not in node_ids:
-                qc_errors.append(
-                    f'{member["id"]}: j-node missing'
-                )
+        st.warning(
+            "First save Load Data in BUILD 04."
+        )
 
-            if member["i_node"] == member["j_node"]:
-                qc_errors.append(
-                    f'{member["id"]}: zero-length beam'
-                )
+    else:
 
-        # Duplicate members
-        connection_map = {}
+        model = st.session_state.structural_model
+        load = st.session_state.load_data
+        project = st.session_state.project
 
-        for member in columns + beams:
+        st.success(
+            "BUILD 05 Structural Model connected to BUILD 04 Load Engine."
+        )
 
-            key = tuple(
-                sorted(
-                    [
-                        member["i_node"],
-                        member["j_node"]
-                    ]
-                )
+        # ----------------------------------------------------
+        # ANALYSIS INPUTS
+        # ----------------------------------------------------
+
+        st.subheader("1️⃣ Analysis Settings")
+
+        c1, c2, c3 = st.columns(3)
+
+        with c1:
+
+            beam_live_factor = st.number_input(
+                "Live Load Factor",
+                0.0, 5.0, 1.0, step=0.1
             )
 
-            if key in connection_map:
+        with c2:
 
-                qc_errors.append(
-                    f'Duplicate connection: {member["id"]}'
-                )
+            concrete_density = st.number_input(
+                "Concrete Density (kN/m³)",
+                15.0, 30.0, 25.0, step=0.5
+            )
+
+        with c3:
+
+            elastic_modulus = st.number_input(
+                "E of Concrete (MPa)",
+                10000.0,
+                50000.0,
+                25000.0,
+                step=1000.0
+            )
+
+        # ----------------------------------------------------
+        # LOAD CASES
+        # ----------------------------------------------------
+
+        st.subheader("2️⃣ Load Cases")
+
+        dl = float(
+            load.get("dead_load", 0.0)
+        )
+
+        ll = float(
+            load.get("live_load", 0.0)
+        )
+
+        st.write(
+            f"**DL = {dl:.3f} kN/m²**"
+        )
+
+        st.write(
+            f"**LL = {ll:.3f} kN/m²**"
+        )
+
+        combo_1 = 1.5 * (dl + ll)
+
+        combo_2 = 1.2 * (dl + ll)
+
+        combo_3 = 1.5 * dl
+
+        st.subheader("3️⃣ Load Combinations")
+
+        st.table([
+            {
+                "Combination": "1.5(DL + LL)",
+                "Load (kN/m²)": round(combo_1, 3)
+            },
+            {
+                "Combination": "1.2(DL + LL)",
+                "Load (kN/m²)": round(combo_2, 3)
+            },
+            {
+                "Combination": "1.5DL",
+                "Load (kN/m²)": round(combo_3, 3)
+            }
+        ])
+
+        # ----------------------------------------------------
+        # SLAB TO BEAM LOAD DISTRIBUTION
+        # ----------------------------------------------------
+
+        st.subheader(
+            "4️⃣ Slab → Beam Tributary Load Distribution"
+        )
+
+        sx = float(model["sx"])
+        sy = float(model["sy"])
+
+        slab_load = combo_1
+
+        beam_results = []
+
+        for beam in model["beams"]:
+
+            span = float(
+                beam["span"]
+            )
+
+            if beam["direction"] == "X":
+
+                tributary_width = sy / 2
 
             else:
 
-                connection_map[key] = member["id"]
+                tributary_width = sx / 2
 
-        # Storey warning
-        if num_storeys > 10:
-
-            qc_warnings.append(
-                "Tall building: advanced seismic/wind modelling required."
+            line_load = (
+                slab_load *
+                tributary_width
             )
 
-        if grid_spacing_x > 8 or grid_spacing_y > 8:
-
-            qc_warnings.append(
-                "Large grid spacing: verify beam/slab spans."
+            reaction = (
+                line_load *
+                span /
+                2
             )
 
-        if not qc_errors:
+            moment = (
+                line_load *
+                span ** 2 /
+                8
+            )
+
+            shear = (
+                line_load *
+                span /
+                2
+            )
+
+            beam_results.append({
+                "Member": beam["id"],
+                "Direction": beam["direction"],
+                "Span (m)": round(span, 3),
+                "Tributary Width (m)":
+                    round(tributary_width, 3),
+                "Line Load (kN/m)":
+                    round(line_load, 3),
+                "End Reaction (kN)":
+                    round(reaction, 3),
+                "Vmax (kN)":
+                    round(shear, 3),
+                "Mmax (kNm)":
+                    round(moment, 3)
+            })
+
+        st.dataframe(
+            beam_results,
+            use_container_width=True
+        )
+
+        # ----------------------------------------------------
+        # COLUMN LOAD
+        # ----------------------------------------------------
+
+        st.subheader(
+            "5️⃣ Column Axial Load Estimation"
+        )
+
+        column_results = []
+
+        nx = int(model["nx"])
+        ny = int(model["ny"])
+
+        for column in model["columns"]:
+
+            i_node = column["i"]
+            j_node = column["j"]
+
+            # Find coordinates
+            ni = next(
+                x for x in model["nodes"]
+                if x["id"] == i_node
+            )
+
+            nj = next(
+                x for x in model["nodes"]
+                if x["id"] == j_node
+            )
+
+            level = int(
+                nj["level"]
+            )
+
+            x_index = round(
+                ni["x"] / sx
+            )
+
+            y_index = round(
+                ni["y"] / sy
+            )
+
+            # Tributary area
+            tx = sx / 2
+            ty = sy / 2
+
+            if x_index == 0 or x_index == nx-1:
+                tx = sx / 2
+
+            else:
+                tx = sx
+
+            if y_index == 0 or y_index == ny-1:
+                ty = sy / 2
+
+            else:
+                ty = sy
+
+            tributary_area = tx * ty
+
+            floor_load = (
+                combo_1 *
+                tributary_area
+            )
+
+            # Approximate cumulative gravity load
+            cumulative = (
+                floor_load *
+                (model["storeys"] - level + 1)
+            )
+
+            column_results.append({
+                "Column": column["id"],
+                "Storey": level,
+                "Tributary Area (m²)":
+                    round(tributary_area, 3),
+                "Estimated Axial Load (kN)":
+                    round(cumulative, 3)
+            })
+
+        st.dataframe(
+            column_results,
+            use_container_width=True
+        )
+
+        # ----------------------------------------------------
+        # FOUNDATION REACTIONS
+        # ----------------------------------------------------
+
+        st.subheader(
+            "6️⃣ Foundation Reaction Summary"
+        )
+
+        foundation_results = []
+
+        for result in column_results:
+
+            foundation_results.append({
+                "Column": result["Column"],
+                "Axial Reaction (kN)":
+                    result["Estimated Axial Load (kN)"],
+                "SBC (kN/m²)":
+                    project.get("sbc", 150.0),
+                "Preliminary Required Area (m²)":
+                    round(
+                        result["Estimated Axial Load (kN)"] /
+                        float(project.get("sbc", 150.0)),
+                        3
+                    )
+            })
+
+        st.dataframe(
+            foundation_results,
+            use_container_width=True
+        )
+
+        # ----------------------------------------------------
+        # STOREY LOAD
+        # ----------------------------------------------------
+
+        st.subheader(
+            "7️⃣ Storey Gravity Load"
+        )
+
+        storey_loads = []
+
+        for level in range(
+            1,
+            int(model["storeys"]) + 1
+        ):
+
+            area = (
+                (nx - 1) *
+                sx *
+                (ny - 1) *
+                sy
+            )
+
+            total = combo_1 * area
+
+            storey_loads.append({
+                "Storey": level,
+                "Floor Area (m²)":
+                    round(area, 3),
+                "Factored Gravity Load (kN)":
+                    round(total, 3)
+            })
+
+        st.table(storey_loads)
+
+        # ----------------------------------------------------
+        # BASIC DRIFT FRAMEWORK
+        # ----------------------------------------------------
+
+        st.subheader(
+            "8️⃣ Storey Drift / Stability Framework"
+        )
+
+        lateral_load = st.number_input(
+            "Preliminary Lateral Load (kN)",
+            min_value=0.0,
+            max_value=100000.0,
+            value=0.0,
+            step=10.0
+        )
+
+        if lateral_load > 0:
+
+            total_height = (
+                model["storeys"] *
+                model["height"]
+            )
+
+            approximate_drift = (
+                lateral_load *
+                total_height ** 3
+            ) / (
+                12 *
+                elastic_modulus *
+                1e3
+            )
+
+            drift_ratio = (
+                approximate_drift /
+                total_height
+            )
+
+            st.metric(
+                "Approximate Displacement",
+                f"{approximate_drift:.6f} m"
+            )
+
+            st.metric(
+                "Approximate Drift Ratio",
+                f"{drift_ratio:.6f}"
+            )
+
+        else:
+
+            st.info(
+                "Wind/seismic lateral analysis is not yet activated. "
+                "It will be connected to the code-based lateral load engine."
+            )
+
+        # ----------------------------------------------------
+        # ANALYSIS QC
+        # ----------------------------------------------------
+
+        st.subheader(
+            "9️⃣ Analysis QC"
+        )
+
+        qc = []
+
+        if len(model["nodes"]) == 0:
+            qc.append(
+                "No structural nodes."
+            )
+
+        if len(model["beams"]) == 0:
+            qc.append(
+                "No beams."
+            )
+
+        if len(model["columns"]) == 0:
+            qc.append(
+                "No columns."
+            )
+
+        if dl <= 0:
+            qc.append(
+                "Dead load is zero."
+            )
+
+        if ll < 0:
+            qc.append(
+                "Live load cannot be negative."
+            )
+
+        if float(project.get("sbc", 0)) <= 0:
+            qc.append(
+                "SBC is invalid."
+            )
+
+        if not qc:
 
             st.success(
-                "MODEL QC PASSED — No basic connectivity errors found."
+                "Basic analysis QC PASSED."
             )
 
         else:
 
             st.error(
-                f"{len(qc_errors)} model error(s) found."
+                f"{len(qc)} QC issue(s) found."
             )
 
-            for error in qc_errors:
+            for item in qc:
+                st.write("❌", item)
 
-                st.write("❌", error)
+        # ----------------------------------------------------
+        # GOVERNING BEAM
+        # ----------------------------------------------------
 
-        if qc_warnings:
+        st.subheader(
+            "🔟 Governing Beam Result"
+        )
 
-            st.warning(
-                f"{len(qc_warnings)} model warning(s)."
+        if beam_results:
+
+            governing_moment = max(
+                beam_results,
+                key=lambda x: x["Mmax (kNm)"]
             )
 
-            for warning in qc_warnings:
-
-                st.write("⚠️", warning)
-
-        # ----------------------------------------------------
-        # MODEL SUMMARY
-        # ----------------------------------------------------
-
-        st.subheader("🔟 Model Summary")
-
-        c1, c2, c3, c4 = st.columns(4)
-
-        with c1:
-            st.metric(
-                "Nodes",
-                len(nodes)
+            governing_shear = max(
+                beam_results,
+                key=lambda x: x["Vmax (kN)"]
             )
 
-        with c2:
-            st.metric(
-                "Columns",
-                len(columns)
-            )
+            c1, c2 = st.columns(2)
 
-        with c3:
-            st.metric(
-                "Beams",
-                len(beams)
-            )
+            with c1:
 
-        with c4:
-            st.metric(
-                "Slabs",
-                len(slabs)
-            )
+                st.metric(
+                    "Maximum Beam Moment",
+                    f'{governing_moment["Mmax (kNm)"]:.3f} kNm'
+                )
 
-        # ----------------------------------------------------
-        # LOAD PATH
-        # ----------------------------------------------------
+                st.write(
+                    "Member:",
+                    governing_moment["Member"]
+                )
 
-        st.subheader("🔗 Structural Load Path")
+            with c2:
 
-        st.markdown("""
-        **SLAB PANEL**
-        
-        ↓
+                st.metric(
+                    "Maximum Beam Shear",
+                    f'{governing_shear["Vmax (kN)"]:.3f} kN'
+                )
 
-        **BEAM**
-
-        ↓
-
-        **COLUMN**
-
-        ↓
-
-        **FOUNDATION SUPPORT**
-
-        ↓
-
-        **SOIL**
-        """)
+                st.write(
+                    "Member:",
+                    governing_shear["Member"]
+                )
 
         # ----------------------------------------------------
-        # SAVE MODEL
+        # SAVE ANALYSIS
         # ----------------------------------------------------
 
-        structural_model = {
+        analysis_results = {
 
-            "model_info": {
-                "project_name":
-                    p.get("project_name", ""),
-                "storeys":
-                    num_storeys,
-                "floor_height_m":
-                    floor_height,
-                "grid_x":
-                    x_coords,
-                "grid_y":
-                    y_coords
+            "analysis_type":
+                "Preliminary Gravity Analysis",
+
+            "load_cases": {
+                "DL": dl,
+                "LL": ll
             },
 
-            "sections": {
-                "column":
-                    f"{column_b}x{column_d} mm",
-                "beam":
-                    f"{beam_b}x{beam_d} mm",
-                "slab":
-                    f"{slab_t} mm"
+            "load_combinations": {
+                "1.5(DL+LL)": combo_1,
+                "1.2(DL+LL)": combo_2,
+                "1.5DL": combo_3
             },
 
-            "nodes": nodes,
+            "beam_results":
+                beam_results,
 
-            "columns": columns,
+            "column_results":
+                column_results,
 
-            "beams": beams,
+            "foundation_results":
+                foundation_results,
 
-            "slabs": slabs,
+            "storey_loads":
+                storey_loads,
 
-            "supports": supports,
-
-            "qc": {
-                "errors": qc_errors,
-                "warnings": qc_warnings
-            },
-
-            "load_path": [
-                "SLAB",
-                "BEAM",
-                "COLUMN",
-                "FOUNDATION",
-                "SOIL"
-            ],
+            "qc":
+                qc,
 
             "code_framework": [
                 "IS 456",
-                "IS 875",
+                "IS 875 Part 1",
+                "IS 875 Part 2",
                 "IS 1893",
                 "IS 13920"
-            ]
+            ],
+
+            "status":
+                "PRELIMINARY - ENGINEER VERIFICATION REQUIRED"
         }
 
         st.divider()
 
         if st.button(
-            "💾 SAVE STRUCTURAL MODEL",
+            "💾 SAVE ANALYSIS RESULTS",
             type="primary"
         ):
 
-            st.session_state.structural_model = (
-                structural_model
+            st.session_state.analysis_results = (
+                analysis_results
             )
 
             st.success(
-                "BUILD 05 structural model saved successfully."
+                "BUILD 06 analysis results saved."
             )
 
-        if st.session_state.structural_model:
-
-            model_json = json.dumps(
-                st.session_state.structural_model,
-                indent=4
-            )
+        if st.session_state.analysis_results:
 
             st.download_button(
-                "⬇️ Download Structural Model JSON",
-                data=model_json,
-                file_name="structural_model_BUILD05.json",
-                mime="application/json"
+                "⬇️ Download Analysis JSON",
+                json.dumps(
+                    st.session_state.analysis_results,
+                    indent=4
+                ),
+                "analysis_results_BUILD06.json",
+                "application/json"
             )
+
+        st.warning("""
+        IMPORTANT ENGINEERING LIMITATION:
+
+        This BUILD 06 module is a preliminary gravity-analysis
+        framework. It does NOT yet perform a full 3D finite-element/
+        matrix-stiffness seismic or wind analysis.
+
+        Do not use these preliminary results alone to certify a
+        structure as safe for construction.
+
+        Full global stiffness analysis, modal analysis, wind,
+        seismic, P-Delta, irregularity checks and code-based
+        design checks will be developed in subsequent builds.
+        """)
 
 # ============================================================
 # RCC DESIGN
@@ -1380,48 +1211,18 @@ elif menu == "RCC Design":
     st.title("🏗️ RCC Design")
 
     st.info(
-        "RCC Design Engine will use the Structural Model + Load Engine."
+        "BUILD 07 — RCC Beam Design will connect to BUILD 06."
     )
 
     st.write("""
     Planned:
 
-    • Slab Design
-    • Beam Design
-    • Column Design
+    • Flexure
     • Shear
     • Torsion
-    • Development Length
-    • Ductile Detailing
-    • Footing Design
-    """)
-
-# ============================================================
-# ANALYSIS
-# ============================================================
-
-elif menu == "Analysis":
-
-    st.title("📐 Structural Analysis")
-
-    st.info(
-        "BUILD 06 will connect the structural model to the analysis engine."
-    )
-
-    st.write("""
-    Planned:
-
-    • Global stiffness model
-    • Gravity analysis
-    • Wind
-    • Seismic
-    • Modal analysis
-    • Base shear
-    • Storey drift
-    • P-Δ
-    • Member forces
-    • Reactions
-    • Structural QC
+    • Development length
+    • Reinforcement selection
+    • Ductile detailing
     """)
 
 # ============================================================
@@ -1433,7 +1234,7 @@ elif menu == "Drawings":
     st.title("📐 Structural Drawings")
 
     st.info(
-        "Drawing engine will use the approved structural model."
+        "Drawing generation will use approved design results."
     )
 
 # ============================================================
@@ -1445,7 +1246,7 @@ elif menu == "BOQ / BBS":
     st.title("📦 BOQ / BBS")
 
     st.info(
-        "BOQ/BBS will be generated after structural design."
+        "BOQ/BBS will be connected after RCC design."
     )
 
 # ============================================================
@@ -1457,5 +1258,5 @@ elif menu == "Reports":
     st.title("📄 Structural Reports")
 
     st.info(
-        "Professional structural report generation will follow the analysis/design modules."
-    )
+        "Professional structural report generation will be connected after analysis/design."
+        )
