@@ -2,24 +2,25 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import json
+import math
 import io
 from datetime import datetime
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.enums import TA_CENTER, TA_LEFT
+from reportlab.lib.enums import TA_CENTER
 from reportlab.platypus import (
-    SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle,
-    PageBreak, KeepTogether
+    SimpleDocTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle
 )
-from reportlab.lib.units import mm
 
 
 # ============================================================
-# RAZA STRUCTURAL AUTOMATION
-# BUILD 15
-# PROFESSIONAL STRUCTURAL ENGINEERING REPORT + PDF
+# APP CONFIG
 # ============================================================
 
 st.set_page_config(
@@ -33,584 +34,1039 @@ st.set_page_config(
 # SESSION STATE
 # ============================================================
 
-defaults = {
-    "project": {},
-    "load_data": {},
-    "structural_model": {},
-    "analysis_results": {},
-    "beam_design": {},
-    "slab_design": {},
-    "column_design": {},
-    "foundation_design": {},
-    "safety_qc": {},
-    "bbs_data": {},
-    "boq_data": {},
-    "report_data": {}
-}
+def init_state():
 
-for key, value in defaults.items():
-    if key not in st.session_state:
-        st.session_state[key] = value
+    defaults = {
+        "project": {},
+        "load_data": {},
+        "structural_model": {},
+        "analysis_results": {},
+        "beam_design": {},
+        "slab_design": {},
+        "column_design": {},
+        "foundation_design": {},
+        "safety_qc": {},
+        "bbs_data": [],
+        "boq_data": {},
+        "report_data": {}
+    }
+
+    for key, value in defaults.items():
+
+        if key not in st.session_state:
+            st.session_state[key] = value
 
 
-# ============================================================
-# CONSTANTS
-# ============================================================
-
-CONCRETE_GRADES = {
-    "M20": 20,
-    "M25": 25,
-    "M30": 30,
-    "M35": 35,
-    "M40": 40,
-    "M45": 45,
-    "M50": 50
-}
-
-STEEL_GRADES = {
-    "Fe415": 415,
-    "Fe415D": 415,
-    "Fe500": 500,
-    "Fe500D": 500,
-    "Fe550": 550,
-    "Fe550D": 550,
-    "Fe600": 600
-}
-
-BAR_AREAS = {
-    8: 50.27,
-    10: 78.54,
-    12: 113.10,
-    16: 201.06,
-    20: 314.16,
-    25: 490.87,
-    28: 615.75,
-    32: 804.25,
-    36: 1017.88,
-    40: 1256.64
-}
+init_state()
 
 
 # ============================================================
-# HELPER FUNCTIONS
+# GENERAL HELPERS
 # ============================================================
 
-def safe_float(value, default=0.0):
-    try:
-        return float(value)
-    except Exception:
-        return default
+def save_json(data, filename):
+
+    return st.download_button(
+        "⬇️ Download JSON",
+        json.dumps(data, indent=2, default=str),
+        file_name=filename,
+        mime="application/json"
+    )
 
 
-def safe_int(value, default=0):
-    try:
-        return int(value)
-    except Exception:
-        return default
+def bar_area(d):
+
+    return math.pi * d * d / 4.0
 
 
-def df_download(df, filename):
-    return df.to_csv(index=False).encode("utf-8")
+def select_bars(
+    ast_required,
+    diameters=(8, 10, 12, 16, 20, 25, 28, 32)
+):
+
+    for n in range(2, 41):
+
+        for d in diameters:
+
+            provided = n * bar_area(d)
+
+            if provided >= ast_required:
+
+                return n, d, provided
+
+    return 40, 32, 40 * bar_area(32)
 
 
-def json_download(data):
-    return json.dumps(data, indent=2, default=str).encode("utf-8")
+def make_pdf_table(data):
 
+    table = Table(
+        data,
+        repeatRows=1
+    )
 
-def fmt(value, digits=2):
-    try:
-        return f"{float(value):,.{digits}f}"
-    except Exception:
-        return "-"
+    table.setStyle(
+        TableStyle(
+            [
+                (
+                    "BACKGROUND",
+                    (0, 0),
+                    (-1, 0),
+                    colors.HexColor("#1f4e78")
+                ),
+                (
+                    "TEXTCOLOR",
+                    (0, 0),
+                    (-1, 0),
+                    colors.white
+                ),
+                (
+                    "GRID",
+                    (0, 0),
+                    (-1, -1),
+                    0.4,
+                    colors.grey
+                ),
+                (
+                    "FONTNAME",
+                    (0, 0),
+                    (-1, 0),
+                    "Helvetica-Bold"
+                ),
+                (
+                    "FONTSIZE",
+                    (0, 0),
+                    (-1, -1),
+                    7
+                ),
+                (
+                    "VALIGN",
+                    (0, 0),
+                    (-1, -1),
+                    "TOP"
+                ),
+                (
+                    "ROWBACKGROUNDS",
+                    (0, 1),
+                    (-1, -1),
+                    [
+                        colors.white,
+                        colors.HexColor("#eef3f7")
+                    ]
+                )
+            ]
+        )
+    )
 
-
-def section_title(title):
-    st.markdown("---")
-    st.subheader(title)
-
-
-def status_box(status):
-    if status == "PASS":
-        st.success("PASS")
-    elif status in ["REVIEW", "WARNING", "AMBER"]:
-        st.warning(status)
-    else:
-        st.error(status)
-
-
-def table_from_dict(data):
-    rows = []
-    if isinstance(data, dict):
-        for k, v in data.items():
-            if isinstance(v, (dict, list)):
-                v = json.dumps(v, default=str)
-            rows.append([str(k), str(v)])
-    return pd.DataFrame(rows, columns=["Parameter", "Value"])
+    return table
 
 
 # ============================================================
-# SIDEBAR
+# PDF REPORT ENGINE
+# IMPORTANT: Defined BEFORE main if/elif chain
 # ============================================================
 
-st.sidebar.title("🏗️ RAZA STRUCTURAL AUTOMATION")
-st.sidebar.caption("RAZA CONSULTANCY ASSOCIATES")
-st.sidebar.caption("SHIVPUR VARANASI")
+def build_report_pdf(report):
 
-module = st.sidebar.radio(
-    "Select Module",
-    [
-        "🏠 Dashboard",
-        "📁 Project",
-        "🧱 Material Database",
-        "⚖️ Load Engine",
-        "🏢 Structural Model",
-        "📐 Analysis Engine",
-        "🟦 RCC Beam Design",
-        "🟩 RCC Slab Design",
-        "🟨 RCC Column Design",
-        "🟫 Foundation Design",
-        "🛡️ Safety & QC",
-        "📋 BBS",
-        "📦 BOQ & Quantity",
-        "📑 Final Structural Report"
-    ]
+    buffer = io.BytesIO()
+
+    document = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=28,
+        leftMargin=28,
+        topMargin=32,
+        bottomMargin=32
+    )
+
+    styles = getSampleStyleSheet()
+
+    title_style = ParagraphStyle(
+        "ReportTitle",
+        parent=styles["Title"],
+        alignment=TA_CENTER,
+        fontSize=16,
+        leading=20
+    )
+
+    heading_style = ParagraphStyle(
+        "ReportHeading",
+        parent=styles["Heading2"],
+        fontSize=11,
+        spaceBefore=8,
+        spaceAfter=5
+    )
+
+    subtitle_style = ParagraphStyle(
+        "ReportSubtitle",
+        parent=styles["Normal"],
+        alignment=TA_CENTER,
+        fontSize=9
+    )
+
+    normal_style = ParagraphStyle(
+        "ReportNormal",
+        parent=styles["Normal"],
+        fontSize=8,
+        leading=10
+    )
+
+    story = []
+
+    story.append(
+        Paragraph(
+            "RAZA CONSULTANCY ASSOCIATES",
+            title_style
+        )
+    )
+
+    story.append(
+        Paragraph(
+            "SHIVPUR VARANASI",
+            subtitle_style
+        )
+    )
+
+    story.append(Spacer(1, 8))
+
+    story.append(
+        Paragraph(
+            "FINAL STRUCTURAL DESIGN REPORT",
+            heading_style
+        )
+    )
+
+    story.append(
+        Paragraph(
+            "PRELIMINARY AUTOMATION / ENGINEER REVIEW",
+            subtitle_style
+        )
+    )
+
+    story.append(Spacer(1, 10))
+
+    for section, content in report.items():
+
+        story.append(
+            Paragraph(
+                str(section),
+                heading_style
+            )
+        )
+
+        if isinstance(content, dict):
+
+            rows = [
+                ["Parameter", "Value"]
+            ]
+
+            for key, value in content.items():
+
+                rows.append(
+                    [
+                        str(key),
+                        str(value)
+                    ]
+                )
+
+        elif isinstance(content, list):
+
+            if content and isinstance(content[0], dict):
+
+                keys = list(content[0].keys())
+
+                rows = [keys]
+
+                for item in content:
+
+                    rows.append(
+                        [
+                            str(item.get(key, ""))
+                            for key in keys
+                        ]
+                    )
+
+            else:
+
+                rows = [
+                    ["Item", "Value"],
+                    ["Information", str(content)]
+                ]
+
+        else:
+
+            rows = [
+                ["Item", "Value"],
+                ["Information", str(content)]
+            ]
+
+        story.append(
+            make_pdf_table(rows)
+        )
+
+        story.append(
+            Spacer(1, 6)
+        )
+
+    story.append(
+        Paragraph(
+            "DISCLAIMER: This is an automated preliminary "
+            "engineering report. Final structural design, "
+            "code verification, detailing, geotechnical "
+            "verification and construction issue shall be "
+            "approved by the responsible qualified structural engineer.",
+            normal_style
+        )
+    )
+
+    document.build(story)
+
+    return buffer.getvalue()
+
+
+# ============================================================
+# MAIN TITLE
+# ============================================================
+
+st.title("🏗️ RAZA STRUCTURAL AUTOMATION")
+
+st.caption(
+    "RAZA CONSULTANCY ASSOCIATES — SHIVPUR VARANASI"
 )
 
 
 # ============================================================
-# DASHBOARD
+# SIDEBAR MODULES
 # ============================================================
 
-if module == "🏠 Dashboard":
+modules = [
 
-    st.title("🏗️ RAZA STRUCTURAL AUTOMATION")
-    st.subheader("Professional RCC Structural Engineering Workflow")
+    "🏠 Project",
 
-    st.info(
-        "Architecture → Structural Model → Loads → Analysis → RCC Design "
-        "→ Foundation → QC → BBS → BOQ → Final Engineering Report"
-    )
+    "🧱 Material Database",
 
-    col1, col2, col3 = st.columns(3)
+    "⚖️ Load Engine",
 
-    with col1:
-        st.metric(
-            "Project",
-            st.session_state.project.get("Project Name", "Not Defined")
-        )
+    "🧩 Structural Model",
 
-    with col2:
-        st.metric(
-            "Storeys",
-            st.session_state.project.get("Number of Storeys", "-")
-        )
+    "📐 Analysis Engine",
 
-    with col3:
-        st.metric(
-            "Concrete",
-            st.session_state.project.get("Concrete Grade", "-")
-        )
+    "🟩 RCC Beam Design",
 
-    st.markdown("### Current Build Status")
+    "🟦 RCC Slab Design",
 
-    build_status = {
-        "Build 01": "Dashboard",
-        "Build 02": "Project Input",
-        "Build 03": "Material Database",
-        "Build 04": "Load Engine",
-        "Build 05": "Structural Model",
-        "Build 06": "Analysis",
-        "Build 07": "RCC Beam",
-        "Build 08": "RCC Slab",
-        "Build 09": "RCC Column",
-        "Build 10": "Foundation",
-        "Build 11": "Safety & QC",
-        "Build 12": "Structural Drawing",
-        "Build 13": "BBS",
-        "Build 14": "BOQ",
-        "Build 15": "Final Structural Report"
-    }
+    "🟥 RCC Column Design",
 
-    st.dataframe(
-        pd.DataFrame(
-            [
-                [k, v, "DONE"]
-                for k, v in build_status.items()
-            ],
-            columns=["Build", "Module", "Status"]
-        ),
-        use_container_width=True,
-        hide_index=True
-    )
+    "⬛ Foundation Design",
+
+    "🛡️ Safety & QC",
+
+    "📏 Structural Drawings",
+
+    "🧲 BBS & Reinforcement",
+
+    "📦 BOQ & Quantity",
+
+    "📑 Final Structural Report"
+
+]
+
+
+module = st.sidebar.radio(
+    "Module",
+    modules
+)
 
 
 # ============================================================
+# BUILD 02
 # PROJECT
 # ============================================================
 
-elif module == "📁 Project":
+if module == "🏠 Project":
 
-    st.title("📁 Project Input")
+    st.header("🏠 Project Input & Summary")
 
-    p = st.session_state.project
+    project = st.session_state.project
 
-    c1, c2 = st.columns(2)
+    col1, col2 = st.columns(2)
 
-    with c1:
+    with col1:
+
         project_name = st.text_input(
             "Project Name",
-            p.get("Project Name", "")
+            project.get("Project Name", "")
         )
 
         client = st.text_input(
             "Client",
-            p.get("Client", "")
+            project.get("Client", "")
         )
 
         location = st.text_input(
             "Location",
-            p.get("Location", "Varanasi, Uttar Pradesh")
+            project.get("Location", "Varanasi")
         )
 
-        building_use = st.text_input(
+        building_use = st.selectbox(
             "Building Use",
-            p.get("Building Use", "Residential")
+            [
+                "Residential",
+                "Commercial",
+                "Institutional",
+                "Industrial",
+                "Other"
+            ],
+            index=[
+                "Residential",
+                "Commercial",
+                "Institutional",
+                "Industrial",
+                "Other"
+            ].index(
+                project.get(
+                    "Building Use",
+                    "Residential"
+                )
+            )
         )
 
         storeys = st.number_input(
             "Number of Storeys",
-            min_value=1,
-            max_value=100,
-            value=safe_int(p.get("Number of Storeys", 2))
+            1,
+            100,
+            int(
+                project.get(
+                    "Number of Storeys",
+                    2
+                )
+            )
         )
 
         floor_height = st.number_input(
             "Typical Floor Height (m)",
-            min_value=2.0,
-            max_value=10.0,
-            value=safe_float(p.get("Typical Floor Height", 3.0))
+            2.0,
+            10.0,
+            float(
+                project.get(
+                    "Typical Floor Height",
+                    3.0
+                )
+            ),
+            0.1
         )
 
-    with c2:
+    with col2:
+
+        building_height = st.number_input(
+            "Approx. Building Height (m)",
+            1.0,
+            500.0,
+            float(
+                project.get(
+                    "Approx. Building Height",
+                    storeys * floor_height
+                )
+            ),
+            0.1
+        )
 
         concrete = st.selectbox(
             "Concrete Grade",
-            list(CONCRETE_GRADES.keys()),
-            index=list(CONCRETE_GRADES.keys()).index(
-                p.get("Concrete Grade", "M25")
+            [
+                "M20",
+                "M25",
+                "M30",
+                "M35",
+                "M40",
+                "M45",
+                "M50"
+            ],
+            index=[
+                "M20",
+                "M25",
+                "M30",
+                "M35",
+                "M40",
+                "M45",
+                "M50"
+            ].index(
+                project.get(
+                    "Concrete Grade",
+                    "M25"
+                )
             )
         )
 
         steel = st.selectbox(
             "Reinforcement Grade",
-            list(STEEL_GRADES.keys()),
-            index=list(STEEL_GRADES.keys()).index(
-                p.get("Reinforcement Grade", "Fe500")
+            [
+                "Fe415",
+                "Fe415D",
+                "Fe500",
+                "Fe500D",
+                "Fe550",
+                "Fe550D",
+                "Fe600"
+            ],
+            index=[
+                "Fe415",
+                "Fe415D",
+                "Fe500",
+                "Fe500D",
+                "Fe550",
+                "Fe550D",
+                "Fe600"
+            ].index(
+                project.get(
+                    "Reinforcement Grade",
+                    "Fe500"
+                )
             )
         )
 
         exposure = st.selectbox(
             "Exposure Condition",
-            ["Mild", "Moderate", "Severe", "Very Severe", "Extreme"],
-            index=["Mild", "Moderate", "Severe", "Very Severe", "Extreme"].index(
-                p.get("Exposure Condition", "Moderate")
+            [
+                "Mild",
+                "Moderate",
+                "Severe",
+                "Very Severe",
+                "Extreme"
+            ],
+            index=[
+                "Mild",
+                "Moderate",
+                "Severe",
+                "Very Severe",
+                "Extreme"
+            ].index(
+                project.get(
+                    "Exposure Condition",
+                    "Moderate"
+                )
             )
         )
 
-        soil = st.text_input(
+        soil = st.selectbox(
             "Soil Type",
-            p.get("Soil Type", "Sand")
+            [
+                "Sand",
+                "Clay",
+                "Gravel",
+                "Rock",
+                "Mixed"
+            ],
+            index=[
+                "Sand",
+                "Clay",
+                "Gravel",
+                "Rock",
+                "Mixed"
+            ].index(
+                project.get(
+                    "Soil Type",
+                    "Sand"
+                )
+            )
         )
 
         sbc = st.number_input(
             "Assumed SBC (kN/m²)",
-            min_value=25.0,
-            max_value=1000.0,
-            value=safe_float(p.get("Assumed SBC", 150))
+            25.0,
+            2000.0,
+            float(
+                project.get(
+                    "Assumed SBC",
+                    150.0
+                )
+            )
         )
 
-        water = st.number_input(
+        water_table = st.number_input(
             "Water Table Depth (m)",
-            min_value=0.0,
-            max_value=100.0,
-            value=safe_float(p.get("Water Table Depth", 5))
+            0.0,
+            100.0,
+            float(
+                project.get(
+                    "Water Table Depth",
+                    5.0
+                )
+            ),
+            0.1
         )
 
         foundation = st.selectbox(
             "Foundation Type",
-            ["Isolated Footing", "Combined Footing", "Raft", "Pile Foundation"],
+            [
+                "Isolated Footing",
+                "Combined Footing",
+                "Raft",
+                "Pile"
+            ],
             index=[
                 "Isolated Footing",
                 "Combined Footing",
                 "Raft",
-                "Pile Foundation"
+                "Pile"
             ].index(
-                p.get("Foundation Type", "Isolated Footing")
+                project.get(
+                    "Foundation Type",
+                    "Isolated Footing"
+                )
             )
         )
 
-        seismic = st.selectbox(
+        seismic_zone = st.selectbox(
             "Seismic Zone",
-            ["II", "III", "IV", "V"],
-            index=["II", "III", "IV", "V"].index(
-                p.get("Seismic Zone", "III")
+            [
+                "II",
+                "III",
+                "IV",
+                "V"
+            ],
+            index=[
+                "II",
+                "III",
+                "IV",
+                "V"
+            ].index(
+                project.get(
+                    "Seismic Zone",
+                    "III"
+                )
             )
         )
 
-        system = st.selectbox(
+        structural_system = st.selectbox(
             "Structural System",
             [
                 "RCC Moment Resisting Frame",
-                "RCC Shear Wall",
-                "Dual System",
+                "RCC Shear Wall + Frame",
                 "Load Bearing",
+                "Steel Frame",
                 "Other"
             ],
             index=[
                 "RCC Moment Resisting Frame",
-                "RCC Shear Wall",
-                "Dual System",
+                "RCC Shear Wall + Frame",
                 "Load Bearing",
+                "Steel Frame",
                 "Other"
             ].index(
-                p.get("Structural System", "RCC Moment Resisting Frame")
+                project.get(
+                    "Structural System",
+                    "RCC Moment Resisting Frame"
+                )
             )
         )
 
-    if st.button("💾 Save Project", type="primary"):
+    if st.button("💾 Save Project"):
 
         st.session_state.project = {
+
             "Project Name": project_name,
+
             "Client": client,
+
             "Location": location,
+
             "Building Use": building_use,
+
             "Number of Storeys": storeys,
+
             "Typical Floor Height": floor_height,
-            "Approx. Building Height": storeys * floor_height,
+
+            "Approx. Building Height": building_height,
+
             "Concrete Grade": concrete,
+
             "Reinforcement Grade": steel,
+
             "Exposure Condition": exposure,
+
             "Soil Type": soil,
+
             "Assumed SBC": sbc,
-            "Water Table Depth": water,
+
+            "Water Table Depth": water_table,
+
             "Foundation Type": foundation,
-            "Seismic Zone": seismic,
-            "Structural System": system
+
+            "Seismic Zone": seismic_zone,
+
+            "Structural System": structural_system
+
         }
 
-        st.success("Project saved successfully.")
+        st.success(
+            "Project saved successfully."
+        )
 
     if st.session_state.project:
-        st.subheader("Project Summary")
+
+        st.subheader(
+            "Project Summary"
+        )
+
+        summary_df = pd.DataFrame(
+            list(
+                st.session_state.project.items()
+            ),
+            columns=[
+                "Parameter",
+                "Value"
+            ]
+        )
+
         st.dataframe(
-            table_from_dict(st.session_state.project),
-            use_container_width=True,
-            hide_index=True
+            summary_df,
+            use_container_width=True
+        )
+
+        save_json(
+            st.session_state.project,
+            "project_BUILD02.json"
         )
 
 
 # ============================================================
+# BUILD 03
 # MATERIAL DATABASE
 # ============================================================
 
 elif module == "🧱 Material Database":
 
-    st.title("🧱 Material Database")
-
-    st.subheader("Concrete")
+    st.header(
+        "🧱 Material Database"
+    )
 
     concrete_df = pd.DataFrame(
-        [
-            [g, fck]
-            for g, fck in CONCRETE_GRADES.items()
-        ],
-        columns=["Grade", "fck (MPa)"]
+        {
+            "Grade": [
+                "M20",
+                "M25",
+                "M30",
+                "M35",
+                "M40",
+                "M45",
+                "M50"
+            ],
+            "fck (MPa)": [
+                20,
+                25,
+                30,
+                35,
+                40,
+                45,
+                50
+            ]
+        }
+    )
+
+    steel_df = pd.DataFrame(
+        {
+            "Grade": [
+                "Fe415",
+                "Fe415D",
+                "Fe500",
+                "Fe500D",
+                "Fe550",
+                "Fe550D",
+                "Fe600"
+            ],
+            "fy (MPa)": [
+                415,
+                415,
+                500,
+                500,
+                550,
+                550,
+                600
+            ]
+        }
+    )
+
+    st.subheader(
+        "Concrete"
     )
 
     st.dataframe(
         concrete_df,
-        use_container_width=True,
-        hide_index=True
+        use_container_width=True
     )
 
-    st.subheader("Reinforcement Steel")
-
-    steel_df = pd.DataFrame(
-        [
-            [g, fy]
-            for g, fy in STEEL_GRADES.items()
-        ],
-        columns=["Grade", "fy (MPa)"]
+    st.subheader(
+        "Reinforcement Steel"
     )
 
     st.dataframe(
         steel_df,
-        use_container_width=True,
-        hide_index=True
+        use_container_width=True
     )
 
-    st.subheader("Bar Area Database")
-
-    bar_df = pd.DataFrame(
-        [
-            [d, a]
-            for d, a in BAR_AREAS.items()
-        ],
-        columns=["Diameter (mm)", "Area (mm²)"]
+    diameter = st.number_input(
+        "Bar Diameter (mm)",
+        6,
+        50,
+        16
     )
 
-    st.dataframe(
-        bar_df,
-        use_container_width=True,
-        hide_index=True
+    st.metric(
+        "Bar Area",
+        f"{bar_area(diameter):.2f} mm²"
     )
 
     st.info(
-        "Primary code references: IS 456, IS 1786, IS 875, IS 1893 and IS 13920."
+        "References: IS 456 and IS 1786. "
+        "Applicable edition/amendments must be verified before final issue."
     )
 
 
 # ============================================================
+# BUILD 04
 # LOAD ENGINE
 # ============================================================
 
 elif module == "⚖️ Load Engine":
 
-    st.title("⚖️ Load Engine")
+    st.header(
+        "⚖️ Load Engine"
+    )
 
-    p = st.session_state.project
+    col1, col2, col3 = st.columns(3)
 
-    c1, c2, c3 = st.columns(3)
+    with col1:
 
-    with c1:
-        slab_thickness = st.number_input(
+        slab_t = st.number_input(
             "Slab Thickness (mm)",
-            100,
+            75,
             500,
             125
         )
 
-        floor_finish = st.number_input(
+        finish = st.number_input(
             "Floor Finish (kN/m²)",
             0.0,
-            10.0,
+            5.0,
             1.0
         )
 
         ceiling = st.number_input(
-            "Ceiling/Plaster (kN/m²)",
+            "Ceiling / Plaster (kN/m²)",
             0.0,
-            5.0,
-            0.3
+            3.0,
+            0.5
         )
 
-    with c2:
+    with col2:
 
-        live_load = st.number_input(
+        live = st.number_input(
             "Live Load (kN/m²)",
-            0.0,
+            0.5,
             20.0,
             2.0
         )
 
-        wall_thickness = st.number_input(
+        wall_t = st.number_input(
             "Wall Thickness (m)",
             0.05,
-            0.50,
+            0.5,
             0.23
         )
 
-        wall_height = st.number_input(
+        wall_h = st.number_input(
             "Wall Height (m)",
             1.0,
             10.0,
             3.0
         )
 
-    with c3:
+    with col3:
 
-        beam_size = st.text_input(
-            "Beam Size",
-            "230 x 450 mm"
-        )
-
-        column_size = st.text_input(
-            "Column Size",
-            "300 x 450 mm"
-        )
-
-        wall_density = st.number_input(
-            "Wall Density (kN/m³)",
-            10.0,
+        wall_gamma = st.number_input(
+            "Wall Unit Weight (kN/m³)",
+            8.0,
             25.0,
             20.0
         )
 
-    slab_sw = 25.0 * slab_thickness / 1000.0
+        beam_b = st.number_input(
+            "Beam Width (m)",
+            0.1,
+            1.0,
+            0.23
+        )
 
-    wall_load = (
-        wall_density *
-        wall_thickness *
-        wall_height
+        beam_D = st.number_input(
+            "Beam Depth (m)",
+            0.15,
+            1.5,
+            0.45
+        )
+
+    slab_self_weight = (
+        25.0 * slab_t / 1000.0
     )
 
-    dead_load = slab_sw + floor_finish + ceiling
+    wall_load = (
+        wall_gamma *
+        wall_t *
+        wall_h
+    )
 
-    factored_gravity = 1.5 * (dead_load + live_load)
+    beam_self_weight = (
+        25.0 *
+        beam_b *
+        beam_D
+    )
 
-    load_data = {
-        "Slab self weight (kN/m²)": slab_sw,
-        "Floor finish (kN/m²)": floor_finish,
-        "Ceiling/plaster (kN/m²)": ceiling,
-        "Live load (kN/m²)": live_load,
-        "Wall line load (kN/m)": wall_load,
-        "Dead load (kN/m²)": dead_load,
-        "Factored gravity load (kN/m²)": factored_gravity,
-        "Beam size": beam_size,
-        "Column size": column_size
+    total_gravity = (
+        slab_self_weight +
+        finish +
+        ceiling +
+        live
+    )
+
+    loads = {
+
+        "Slab self-weight":
+            slab_self_weight,
+
+        "Floor finish":
+            finish,
+
+        "Ceiling/plaster":
+            ceiling,
+
+        "Wall load per m":
+            wall_load,
+
+        "Beam self-weight per m":
+            beam_self_weight,
+
+        "Live load":
+            live,
+
+        "DL + LL":
+            total_gravity
     }
 
-    st.subheader("Gravity Load Summary")
     st.dataframe(
-        table_from_dict(load_data),
-        use_container_width=True,
-        hide_index=True
+        pd.DataFrame(
+            loads.items(),
+            columns=[
+                "Load",
+                "Value"
+            ]
+        ),
+        use_container_width=True
+    )
+
+    combinations = {
+
+        "1.5(DL+LL)":
+            1.5 * total_gravity,
+
+        "1.2(DL+LL)":
+            1.2 * total_gravity,
+
+        "1.5DL":
+            1.5 *
+            (total_gravity - live),
+
+        "0.9DL":
+            0.9 *
+            (total_gravity - live)
+
+    }
+
+    st.subheader(
+        "Basic Load Combinations"
+    )
+
+    st.dataframe(
+        pd.DataFrame(
+            combinations.items(),
+            columns=[
+                "Combination",
+                "Factored Load"
+            ]
+        ),
+        use_container_width=True
     )
 
     st.info(
-        "Load references: IS 875 Part 1 and IS 875 Part 2. "
-        "Wind/seismic loads require project-specific code inputs."
+        "References: IS 875 Part 1 and Part 2. "
+        "Wind and seismic loads require project-specific analysis."
     )
 
-    if st.button("💾 Save Load Data"):
-        st.session_state.load_data = load_data
-        st.success("Load data saved.")
+    st.session_state.load_data = {
+
+        "loads": loads,
+
+        "combinations": combinations
+
+    }
+
+    save_json(
+        st.session_state.load_data,
+        "load_data_BUILD04.json"
+    )
 
 
 # ============================================================
+# BUILD 05
 # STRUCTURAL MODEL
 # ============================================================
 
-elif module == "🏢 Structural Model":
+elif module == "🧩 Structural Model":
 
-    st.title("🏢 Structural Model Engine")
+    st.header(
+        "🧩 Structural Model Engine"
+    )
 
-    c1, c2 = st.columns(2)
+    col1, col2 = st.columns(2)
 
-    with c1:
-        nx = st.number_input("X Grid Count", 2, 30, 4)
-        ny = st.number_input("Y Grid Count", 2, 30, 4)
-        sx = st.number_input("X Grid Spacing (m)", 1.0, 20.0, 4.0)
-        sy = st.number_input("Y Grid Spacing (m)", 1.0, 20.0, 4.0)
+    with col1:
 
-    with c2:
-        floors = st.number_input(
+        nx = st.number_input(
+            "X Grid Count",
+            2,
+            30,
+            4
+        )
+
+        sx = st.number_input(
+            "X Grid Spacing (m)",
+            2.0,
+            20.0,
+            4.0
+        )
+
+        ny = st.number_input(
+            "Y Grid Count",
+            2,
+            30,
+            4
+        )
+
+        sy = st.number_input(
+            "Y Grid Spacing (m)",
+            2.0,
+            20.0,
+            4.0
+        )
+
+    with col2:
+
+        ns = st.number_input(
             "Storeys",
             1,
-            100,
-            safe_int(
+            50,
+            int(
                 st.session_state.project.get(
-                    "Number of Storeys", 2
+                    "Number of Storeys",
+                    2
                 )
             )
         )
@@ -618,1681 +1074,2184 @@ elif module == "🏢 Structural Model":
         floor_h = st.number_input(
             "Floor Height (m)",
             2.0,
-            10.0,
-            safe_float(
+            8.0,
+            float(
                 st.session_state.project.get(
-                    "Typical Floor Height", 3.0
+                    "Typical Floor Height",
+                    3.0
                 )
             )
         )
 
-        column_b = st.number_input("Column b (mm)", 150, 1000, 300)
-        column_d = st.number_input("Column D (mm)", 150, 1500, 450)
-        beam_b = st.number_input("Beam b (mm)", 150, 800, 230)
-        beam_d = st.number_input("Beam D (mm)", 200, 1200, 450)
-
-    nodes = []
-    columns = []
-    beams = []
-    slabs = []
-
-    node_id = 1
-
-    for k in range(floors + 1):
-        z = k * floor_h
-
-        for j in range(ny):
-            for i in range(nx):
-                nodes.append(
-                    {
-                        "Node": node_id,
-                        "X": i * sx,
-                        "Y": j * sy,
-                        "Z": z,
-                        "Level": k
-                    }
-                )
-                node_id += 1
-
-    node_df = pd.DataFrame(nodes)
-
-    for k in range(floors):
-        for j in range(ny):
-            for i in range(nx):
-
-                n1 = (
-                    k * nx * ny +
-                    j * nx +
-                    i + 1
-                )
-
-                n2 = (
-                    (k + 1) * nx * ny +
-                    j * nx +
-                    i + 1
-                )
-
-                columns.append(
-                    {
-                        "Member": f"C{k+1}-{j+1}-{i+1}",
-                        "Type": "Column",
-                        "i": n1,
-                        "j": n2
-                    }
-                )
-
-    for k in range(1, floors + 1):
-
-        base = k * nx * ny
-
-        for j in range(ny):
-
-            for i in range(nx - 1):
-
-                n1 = base + j * nx + i + 1
-                n2 = n1 + 1
-
-                beams.append(
-                    {
-                        "Member": f"BX{k}-{j+1}-{i+1}",
-                        "Type": "Beam-X",
-                        "i": n1,
-                        "j": n2
-                    }
-                )
-
-        for i in range(nx):
-
-            for j in range(ny - 1):
-
-                n1 = base + j * nx + i + 1
-                n2 = n1 + nx
-
-                beams.append(
-                    {
-                        "Member": f"BY{k}-{j+1}-{i+1}",
-                        "Type": "Beam-Y",
-                        "i": n1,
-                        "j": n2
-                    }
-                )
-
-        for j in range(ny - 1):
-            for i in range(nx - 1):
-
-                slabs.append(
-                    {
-                        "Slab": f"S{k}-{j+1}-{i+1}",
-                        "Level": k,
-                        "Panel": f"{i+1}-{j+1}"
-                    }
-                )
-
-    model = {
-        "grid_x": nx,
-        "grid_y": ny,
-        "spacing_x": sx,
-        "spacing_y": sy,
-        "floors": floors,
-        "floor_height": floor_h,
-        "column_size": f"{column_b}x{column_d}",
-        "beam_size": f"{beam_b}x{beam_d}",
-        "nodes": nodes,
-        "columns": columns,
-        "beams": beams,
-        "slabs": slabs
-    }
-
-    st.session_state.structural_model = model
-
-    c1, c2, c3, c4 = st.columns(4)
-
-    c1.metric("Nodes", len(nodes))
-    c2.metric("Columns", len(columns))
-    c3.metric("Beams", len(beams))
-    c4.metric("Slab Panels", len(slabs))
-
-    st.subheader("Node Table")
-    st.dataframe(
-        node_df,
-        use_container_width=True,
-        hide_index=True
-    )
-
-    st.download_button(
-        "⬇️ Download Structural Model JSON",
-        json_download(model),
-        "structural_model_BUILD15.json",
-        "application/json"
-    )
-
-
-# ============================================================
-# ANALYSIS ENGINE
-# ============================================================
-
-elif module == "📐 Analysis Engine":
-
-    st.title("📐 Structural Analysis Engine")
-
-    load = st.session_state.load_data
-    model = st.session_state.structural_model
-
-    if not model:
-        st.warning("Please create Structural Model first.")
-
-    else:
-
-        live = safe_float(
-            load.get("Live load (kN/m²)", 2.0)
+        column_b = st.number_input(
+            "Column b (mm)",
+            150,
+            1000,
+            300
         )
 
-        dead = safe_float(
-            load.get("Dead load (kN/m²)", 3.0)
-        )
-
-        span = max(
-            safe_float(model.get("spacing_x", 4.0)),
-            safe_float(model.get("spacing_y", 4.0))
-        )
-
-        w = 1.5 * (dead + live)
-
-        beam_reaction = w * span * span / 2.0
-
-        beam_moment = w * span * span / 8.0
-
-        beam_shear = w * span / 2.0
-
-        columns_count = max(
-            len(model.get("columns", [])),
-            1
-        )
-
-        total_floor_load = (
-            w *
-            model.get("spacing_x", 4.0) *
-            model.get("spacing_y", 4.0)
-        )
-
-        column_load = beam_reaction * 2.0
-
-        foundation_reaction = column_load
-
-        analysis = {
-            "Factored area load (kN/m²)": w,
-            "Representative span (m)": span,
-            "Beam reaction (kN)": beam_reaction,
-            "Beam Mu approximate (kN-m)": beam_moment,
-            "Beam Vu approximate (kN)": beam_shear,
-            "Representative column axial load (kN)": column_load,
-            "Foundation reaction (kN)": foundation_reaction,
-            "Storey count": model.get("floors", 0),
-            "Columns": columns_count,
-            "Analysis type": "Preliminary gravity analysis"
-        }
-
-        st.session_state.analysis_results = analysis
-
-        st.subheader("Analysis Results")
-
-        st.dataframe(
-            table_from_dict(analysis),
-            use_container_width=True,
-            hide_index=True
-        )
-
-        st.warning(
-            "This module is a preliminary engineering framework. "
-            "It is NOT a substitute for a validated FEM/modal/seismic/P-Delta solver."
-        )
-
-        st.download_button(
-            "⬇️ Download Analysis JSON",
-            json_download(analysis),
-            "analysis_results_BUILD15.json",
-            "application/json"
-        )
-
-
-# ============================================================
-# RCC BEAM DESIGN
-# ============================================================
-
-elif module == "🟦 RCC Beam Design":
-
-    st.title("🟦 RCC Beam Design")
-
-    analysis = st.session_state.analysis_results
-
-    Mu_default = safe_float(
-        analysis.get("Beam Mu approximate (kN-m)", 100)
-    )
-
-    Vu_default = safe_float(
-        analysis.get("Beam Vu approximate (kN)", 50)
-    )
-
-    c1, c2 = st.columns(2)
-
-    with c1:
-        b = st.number_input("Beam width b (mm)", 150, 800, 230)
-        D = st.number_input("Overall depth D (mm)", 250, 1500, 450)
-        cover = st.number_input("Nominal cover (mm)", 20, 75, 30)
-        stirrup = st.selectbox("Stirrup diameter (mm)", [8, 10, 12])
-
-    with c2:
-        Mu = st.number_input(
-            "Factored Mu (kN-m)",
-            0.0,
-            5000.0,
-            Mu_default
-        )
-
-        Vu = st.number_input(
-            "Factored Vu (kN)",
-            0.0,
-            5000.0,
-            Vu_default
-        )
-
-        fck = CONCRETE_GRADES[
-            st.selectbox("Concrete", list(CONCRETE_GRADES.keys()), index=1)
-        ]
-
-        fy = STEEL_GRADES[
-            st.selectbox("Steel", list(STEEL_GRADES.keys()), index=3)
-        ]
-
-    d = D - cover - stirrup - 10
-
-    Ast_req = (
-        Mu * 1e6 /
-        (0.87 * fy * max(0.9 * d, 1))
-    )
-
-    Ast_min = (
-        0.85 / fy *
-        b * d
-    )
-
-    Ast_prov = max(Ast_req, Ast_min)
-
-    selected_bar = 12
-
-    for dia in sorted(BAR_AREAS):
-        n = int(np.ceil(Ast_prov / BAR_AREAS[dia]))
-        if n >= 2:
-            selected_bar = dia
-            bars = n
-            break
-
-    Ast_provided = bars * BAR_AREAS[selected_bar]
-
-    shear_stress = (
-        Vu * 1000 /
-        max(b * d, 1)
-    )
-
-    spacing = min(
-        0.75 * d,
-        300
-    )
-
-    beam_design = {
-        "b (mm)": b,
-        "D (mm)": D,
-        "effective depth d (mm)": d,
-        "cover (mm)": cover,
-        "Mu (kN-m)": Mu,
-        "Vu (kN)": Vu,
-        "fck (MPa)": fck,
-        "fy (MPa)": fy,
-        "Ast required (mm²)": Ast_req,
-        "Ast minimum (mm²)": Ast_min,
-        "Ast provided (mm²)": Ast_provided,
-        "Main reinforcement": f"{bars} Nos {selected_bar} mm",
-        "Shear stress (N/mm²)": shear_stress,
-        "Stirrup diameter (mm)": stirrup,
-        "Preliminary stirrup spacing (mm)": spacing
-    }
-
-    st.session_state.beam_design = beam_design
-
-    st.dataframe(
-        table_from_dict(beam_design),
-        use_container_width=True,
-        hide_index=True
-    )
-
-    status_box(
-        "PASS" if Ast_provided >= Ast_req else "REVIEW"
-    )
-
-
-# ============================================================
-# RCC SLAB DESIGN
-# ============================================================
-
-elif module == "🟩 RCC Slab Design":
-
-    st.title("🟩 RCC Slab Design")
-
-    c1, c2 = st.columns(2)
-
-    with c1:
-        Lx = st.number_input("Short span Lx (m)", 1.0, 20.0, 4.0)
-        Ly = st.number_input("Long span Ly (m)", 1.0, 30.0, 5.0)
-        t = st.number_input("Slab thickness (mm)", 100, 500, 125)
-        cover = st.number_input("Cover (mm)", 15, 60, 20)
-
-    with c2:
-        live = st.number_input("Live load (kN/m²)", 0.0, 20.0, 2.0)
-        finish = st.number_input("Finish (kN/m²)", 0.0, 10.0, 1.0)
-        fck = CONCRETE_GRADES[
-            st.selectbox("Concrete", list(CONCRETE_GRADES.keys()), index=1)
-        ]
-        fy = STEEL_GRADES[
-            st.selectbox("Steel", list(STEEL_GRADES.keys()), index=3)
-        ]
-
-    slab_self = 25 * t / 1000
-    wu = 1.5 * (slab_self + finish + live)
-
-    ratio = Ly / max(Lx, 0.01)
-
-    slab_type = "Two-way slab" if ratio < 2 else "One-way slab"
-
-    Mx = wu * Lx ** 2 / 8
-    My = Mx if slab_type == "One-way slab" else Mx * 0.6
-
-    d = t - cover - 5
-
-    Ast_x = (
-        Mx * 1e6 /
-        max(0.87 * fy * 0.9 * d, 1)
-    )
-
-    Ast_y = (
-        My * 1e6 /
-        max(0.87 * fy * 0.9 * d, 1)
-    )
-
-    Ast_min = 0.0012 * 1000 * t
-
-    Ast_x = max(Ast_x, Ast_min)
-    Ast_y = max(Ast_y, Ast_min)
-
-    slab_design = {
-        "Lx (m)": Lx,
-        "Ly (m)": Ly,
-        "Ly/Lx": ratio,
-        "Slab type": slab_type,
-        "Thickness (mm)": t,
-        "Factored load (kN/m²)": wu,
-        "Mx preliminary (kN-m/m)": Mx,
-        "My preliminary (kN-m/m)": My,
-        "Ast X (mm²/m)": Ast_x,
-        "Ast Y (mm²/m)": Ast_y,
-        "Minimum steel (mm²/m)": Ast_min
-    }
-
-    st.session_state.slab_design = slab_design
-
-    st.dataframe(
-        table_from_dict(slab_design),
-        use_container_width=True,
-        hide_index=True
-    )
-
-    st.warning(
-        "Slab coefficients are preliminary. Final two-way slab design "
-        "must use validated IS 456 coefficients/table selection."
-    )
-
-
-# ============================================================
-# RCC COLUMN DESIGN
-# ============================================================
-
-elif module == "🟨 RCC Column Design":
-
-    st.title("🟨 RCC Column Design")
-
-    analysis = st.session_state.analysis_results
-
-    c1, c2 = st.columns(2)
-
-    with c1:
-        b = st.number_input("Column b (mm)", 150, 1500, 300)
-        D = st.number_input("Column D (mm)", 150, 1500, 450)
-        cover = st.number_input("Cover (mm)", 25, 100, 40)
-        Pu = st.number_input(
-            "Pu (kN)",
-            0.0,
-            10000.0,
-            safe_float(
-                analysis.get(
-                    "Representative column axial load (kN)",
-                    300
-                )
-            )
-        )
-
-    with c2:
-        Mux = st.number_input("Mux (kN-m)", 0.0, 5000.0, 50.0)
-        Muy = st.number_input("Muy (kN-m)", 0.0, 5000.0, 40.0)
-        fck = CONCRETE_GRADES[
-            st.selectbox("Concrete", list(CONCRETE_GRADES.keys()), index=1)
-        ]
-        fy = STEEL_GRADES[
-            st.selectbox("Steel", list(STEEL_GRADES.keys()), index=3)
-        ]
-
-    Ag = b * D
-
-    Ast_min = 0.008 * Ag
-    Ast_max = 0.06 * Ag
-
-    Ac = Ag - Ast_min
-
-    Pu_capacity = (
-        0.4 * fck * Ac +
-        0.67 * fy * Ast_min
-    ) / 1000
-
-    required_Ast = max(
-        0,
-        (
-            Pu * 1000 -
-            0.4 * fck * Ag
-        ) /
-        max(0.67 * fy - 0.4 * fck, 1)
-    )
-
-    Ast_required = max(
-        Ast_min,
-        required_Ast
-    )
-
-    selected_bar = 16
-
-    for dia in sorted(BAR_AREAS):
-        n = int(np.ceil(Ast_required / BAR_AREAS[dia]))
-        if n >= 4:
-            selected_bar = dia
-            bars = n
-            break
-
-    Ast_provided = bars * BAR_AREAS[selected_bar]
-
-    steel_percent = Ast_provided / Ag * 100
-
-    column_design = {
-        "b (mm)": b,
-        "D (mm)": D,
-        "Ag (mm²)": Ag,
-        "Pu (kN)": Pu,
-        "Mux (kN-m)": Mux,
-        "Muy (kN-m)": Muy,
-        "fck (MPa)": fck,
-        "fy (MPa)": fy,
-        "Ast minimum (mm²)": Ast_min,
-        "Ast maximum (mm²)": Ast_max,
-        "Ast required (mm²)": Ast_required,
-        "Ast provided (mm²)": Ast_provided,
-        "Longitudinal reinforcement": f"{bars} Nos {selected_bar} mm",
-        "Steel percentage": steel_percent,
-        "Preliminary axial capacity (kN)": Pu_capacity
-    }
-
-    st.session_state.column_design = column_design
-
-    st.dataframe(
-        table_from_dict(column_design),
-        use_container_width=True,
-        hide_index=True
-    )
-
-    status_box(
-        "PASS"
-        if Pu_capacity >= Pu and Ast_provided <= Ast_max
-        else "REVIEW"
-    )
-
-    st.warning(
-        "Biaxial interaction is not a validated interaction diagram in this build."
-    )
-
-
-# ============================================================
-# FOUNDATION DESIGN
-# ============================================================
-
-elif module == "🟫 Foundation Design":
-
-    st.title("🟫 Foundation Design")
-
-    analysis = st.session_state.analysis_results
-    project = st.session_state.project
-
-    c1, c2 = st.columns(2)
-
-    with c1:
-        Pu_service = st.number_input(
-            "Service Pu (kN)",
-            0.0,
-            10000.0,
-            safe_float(
-                analysis.get(
-                    "Foundation reaction (kN)",
-                    300
-                )
-            )
-        )
-
-        Pu_factored = st.number_input(
-            "Factored Pu (kN)",
-            0.0,
-            15000.0,
-            safe_float(Pu_service * 1.5)
-        )
-
-        sbc = st.number_input(
-            "SBC (kN/m²)",
-            25.0,
-            1000.0,
-            safe_float(
-                project.get(
-                    "Assumed SBC",
-                    150
-                )
-            )
-        )
-
-    with c2:
-        L = st.number_input(
-            "Footing L (m)",
-            0.5,
-            10.0,
-            2.0
-        )
-
-        B = st.number_input(
-            "Footing B (m)",
-            0.5,
-            10.0,
-            2.0
-        )
-
-        D = st.number_input(
-            "Footing thickness (mm)",
+        column_D = st.number_input(
+            "Column D (mm)",
             150,
             1000,
             450
         )
 
-        cover = st.number_input(
-            "Footing cover (mm)",
-            40,
-            100,
-            50
+        beam_b = st.number_input(
+            "Beam b (mm)",
+            150,
+            800,
+            230
         )
 
-    required_area = Pu_service / max(sbc, 1)
+        beam_D = st.number_input(
+            "Beam D (mm)",
+            200,
+            1200,
+            450
+        )
 
-    provided_area = L * B
+    nodes = []
 
-    q_service = Pu_service / max(provided_area, 0.01)
+    node_id = 1
 
-    projection_x = (L - 0.3) / 2
-    projection_y = (B - 0.3) / 2
+    for level in range(ns + 1):
 
-    d = D - cover - 6
+        z = level * floor_h
 
-    Mu_x = q_service * B * projection_x ** 2 / 2
-    Mu_y = q_service * L * projection_y ** 2 / 2
+        for j in range(ny):
 
-    fy = STEEL_GRADES.get(
-        project.get("Reinforcement Grade", "Fe500"),
-        500
-    )
+            for i in range(nx):
 
-    Ast_x = (
-        Mu_x * 1e6 /
-        max(0.87 * fy * 0.9 * d, 1)
-    )
+                nodes.append(
+                    {
+                        "id": node_id,
+                        "x": i * sx,
+                        "y": j * sy,
+                        "z": z,
+                        "level": level
+                    }
+                )
 
-    Ast_y = (
-        Mu_y * 1e6 /
-        max(0.87 * fy * 0.9 * d, 1)
-    )
+                node_id += 1
 
-    Ast_min = 0.0012 * 1000 * D
+    nodes_per_level = nx * ny
 
-    foundation = {
-        "Service Pu (kN)": Pu_service,
-        "Factored Pu (kN)": Pu_factored,
-        "SBC (kN/m²)": sbc,
-        "Required area (m²)": required_area,
-        "Provided area (m²)": provided_area,
-        "Service soil pressure (kN/m²)": q_service,
-        "Footing L (m)": L,
-        "Footing B (m)": B,
-        "Thickness (mm)": D,
-        "Effective depth (mm)": d,
-        "Mu X preliminary (kN-m)": Mu_x,
-        "Mu Y preliminary (kN-m)": Mu_y,
-        "Ast X preliminary (mm²/m)": Ast_x,
-        "Ast Y preliminary (mm²/m)": Ast_y,
-        "Minimum steel (mm²/m)": Ast_min
+    columns = []
+
+    beams = []
+
+    slabs = []
+
+    element_id = 1
+
+    for level in range(ns):
+
+        for j in range(ny):
+
+            for i in range(nx):
+
+                n1 = (
+                    level *
+                    nodes_per_level +
+                    j * nx +
+                    i +
+                    1
+                )
+
+                n2 = (
+                    (level + 1) *
+                    nodes_per_level +
+                    j * nx +
+                    i +
+                    1
+                )
+
+                columns.append(
+                    {
+                        "id": element_id,
+                        "i": n1,
+                        "j": n2,
+                        "type": "Column"
+                    }
+                )
+
+                element_id += 1
+
+    for level in range(1, ns + 1):
+
+        offset = level * nodes_per_level
+
+        for j in range(ny):
+
+            for i in range(nx - 1):
+
+                beams.append(
+                    {
+                        "id": element_id,
+                        "i": offset +
+                        j * nx +
+                        i +
+                        1,
+
+                        "j": offset +
+                        j * nx +
+                        i +
+                        2,
+
+                        "type": "Beam-X"
+                    }
+                )
+
+                element_id += 1
+
+        for j in range(ny - 1):
+
+            for i in range(nx):
+
+                beams.append(
+                    {
+                        "id": element_id,
+                        "i": offset +
+                        j * nx +
+                        i +
+                        1,
+
+                        "j": offset +
+                        (j + 1) * nx +
+                        i +
+                        1,
+
+                        "type": "Beam-Y"
+                    }
+                )
+
+                element_id += 1
+
+        for j in range(ny - 1):
+
+            for i in range(nx - 1):
+
+                slabs.append(
+                    {
+                        "id": len(slabs) + 1,
+                        "level": level,
+                        "x1": i * sx,
+                        "x2": (i + 1) * sx,
+                        "y1": j * sy,
+                        "y2": (j + 1) * sy
+                    }
+                )
+
+    st.session_state.structural_model = {
+
+        "nodes": nodes,
+
+        "columns": columns,
+
+        "beams": beams,
+
+        "slabs": slabs,
+
+        "sizes": {
+
+            "column": (
+                column_b,
+                column_D
+            ),
+
+            "beam": (
+                beam_b,
+                beam_D
+            )
+        }
     }
 
-    st.session_state.foundation_design = foundation
+    st.write(
+        f"Nodes: {len(nodes)} | "
+        f"Columns: {len(columns)} | "
+        f"Beams: {len(beams)} | "
+        f"Slabs: {len(slabs)}"
+    )
 
     st.dataframe(
-        table_from_dict(foundation),
-        use_container_width=True,
-        hide_index=True
+        pd.DataFrame(nodes).head(20),
+        use_container_width=True
     )
 
-    status_box(
-        "PASS"
-        if provided_area >= required_area and q_service <= sbc
-        else "REVIEW"
-    )
-
-    st.warning(
-        "Final footing design requires verified geotechnical parameters, "
-        "settlement, one-way shear and punching shear checks."
+    save_json(
+        st.session_state.structural_model,
+        "structural_model_BUILD05.json"
     )
 
 
 # ============================================================
+# BUILD 06
+# ANALYSIS ENGINE
+# ============================================================
+
+elif module == "📐 Analysis Engine":
+
+    st.header(
+        "📐 Structural Analysis Engine"
+    )
+
+    model = st.session_state.structural_model
+
+    loads = st.session_state.load_data
+
+    if not model:
+
+        st.warning(
+            "Please create Structural Model first."
+        )
+
+    else:
+
+        gravity = float(
+            loads
+            .get(
+                "loads",
+                {}
+            )
+            .get(
+                "DL + LL",
+                3.0
+            )
+        )
+
+        spans = []
+
+        for beam in model["beams"]:
+
+            ni = model["nodes"][
+                beam["i"] - 1
+            ]
+
+            nj = model["nodes"][
+                beam["j"] - 1
+            ]
+
+            span = math.dist(
+                (
+                    ni["x"],
+                    ni["y"]
+                ),
+                (
+                    nj["x"],
+                    nj["y"]
+                )
+            )
+
+            spans.append(span)
+
+        max_span = max(
+            spans
+        ) if spans else 4.0
+
+        line_load = (
+            gravity *
+            max_span
+        )
+
+        Mmax = (
+            line_load *
+            max_span ** 2 /
+            8.0
+        )
+
+        Vmax = (
+            line_load *
+            max_span /
+            2.0
+        )
+
+        sbc = float(
+            st.session_state.project.get(
+                "Assumed SBC",
+                150.0
+            )
+        )
+
+        total_slab_area = sum(
+            (
+                slab["x2"] -
+                slab["x1"]
+            ) *
+            (
+                slab["y2"] -
+                slab["y1"]
+            )
+            for slab in model["slabs"]
+        )
+
+        column_count = max(
+            1,
+            len(model["columns"])
+        )
+
+        Pu_service = (
+            gravity *
+            total_slab_area /
+            column_count
+        )
+
+        footing_area = (
+            Pu_service / sbc
+            if sbc > 0
+            else 0
+        )
+
+        results = {
+
+            "beam": {
+
+                "span": max_span,
+
+                "line_load":
+                    line_load,
+
+                "Mmax":
+                    Mmax,
+
+                "Vmax":
+                    Vmax
+            },
+
+            "column": {
+
+                "Pu_service":
+                    Pu_service
+            },
+
+            "foundation": {
+
+                "required_area":
+                    footing_area
+            },
+
+            "storeys":
+                st.session_state.project.get(
+                    "Number of Storeys",
+                    1
+                ),
+
+            "note":
+                "Preliminary gravity framework. "
+                "Not a full FEM/modal/seismic/P-Delta solver."
+        }
+
+        st.session_state.analysis_results = results
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+
+            st.metric(
+                "Governing Beam Moment",
+                f"{Mmax:.2f} kN-m"
+            )
+
+        with col2:
+
+            st.metric(
+                "Governing Beam Shear",
+                f"{Vmax:.2f} kN"
+            )
+
+        analysis_df = pd.DataFrame(
+            [
+                [
+                    "Beam Moment",
+                    Mmax
+                ],
+                [
+                    "Beam Shear",
+                    Vmax
+                ],
+                [
+                    "Column Pu",
+                    Pu_service
+                ],
+                [
+                    "Required Footing Area",
+                    footing_area
+                ]
+            ],
+            columns=[
+                "Result",
+                "Value"
+            ]
+        )
+
+        st.dataframe(
+            analysis_df,
+            use_container_width=True
+        )
+
+        save_json(
+            results,
+            "analysis_results_BUILD06.json"
+        )
+
+
+# ============================================================
+# BUILD 07
+# RCC BEAM
+# ============================================================
+
+elif module == "🟩 RCC Beam Design":
+
+    st.header(
+        "🟩 RCC Beam Design"
+    )
+
+    analysis_beam = (
+        st.session_state.analysis_results
+        .get(
+            "beam",
+            {}
+        )
+    )
+
+    b = st.number_input(
+        "Beam b (mm)",
+        150,
+        1000,
+        230
+    )
+
+    D = st.number_input(
+        "Beam D (mm)",
+        200,
+        1500,
+        450
+    )
+
+    cover = st.number_input(
+        "Clear Cover (mm)",
+        20,
+        75,
+        30
+    )
+
+    fck = st.number_input(
+        "Concrete fck (MPa)",
+        15.0,
+        80.0,
+        25.0
+    )
+
+    fy = st.number_input(
+        "Steel fy (MPa)",
+        250.0,
+        700.0,
+        500.0
+    )
+
+    Mu = st.number_input(
+        "Mu (kN-m)",
+        0.0,
+        5000.0,
+        float(
+            analysis_beam.get(
+                "Mmax",
+                100.0
+            )
+        )
+    )
+
+    Vu = st.number_input(
+        "Vu (kN)",
+        0.0,
+        2000.0,
+        float(
+            analysis_beam.get(
+                "Vmax",
+                50.0
+            )
+        )
+    )
+
+    d = (
+        D -
+        cover -
+        8 -
+        8
+    )
+
+    if d > 0:
+
+        Ast_flexure = (
+            Mu * 1e6 /
+            (
+                0.87 *
+                fy *
+                0.9 *
+                d
+            )
+        )
+
+    else:
+
+        Ast_flexure = 0
+
+    Ast_min = (
+        0.85 *
+        b *
+        d /
+        fy
+        if fy > 0
+        else 0
+    )
+
+    Ast_required = max(
+        Ast_flexure,
+        Ast_min
+    )
+
+    n, dia, Ast_provided = select_bars(
+        Ast_required
+    )
+
+    tau_v = (
+        Vu * 1000 /
+        (b * d)
+        if b * d > 0
+        else 0
+    )
+
+    stirrup_spacing = min(
+        300,
+        0.75 * d
+    )
+
+    result = {
+
+        "b": b,
+
+        "D": D,
+
+        "effective_depth": d,
+
+        "Mu": Mu,
+
+        "Vu": Vu,
+
+        "Ast_flexure":
+            Ast_flexure,
+
+        "Ast_min":
+            Ast_min,
+
+        "Ast_required":
+            Ast_required,
+
+        "Ast_provided":
+            Ast_provided,
+
+        "Main reinforcement":
+            f"{n}-{dia} mm",
+
+        "tau_v":
+            tau_v,
+
+        "Preliminary stirrup spacing":
+            stirrup_spacing,
+
+        "Status":
+            "PASS / REVIEW"
+    }
+
+    st.session_state.beam_design = result
+
+    st.dataframe(
+        pd.DataFrame(
+            result.items(),
+            columns=[
+                "Parameter",
+                "Value"
+            ]
+        ),
+        use_container_width=True
+    )
+
+    st.warning(
+        "Beam design is a preliminary automation framework. "
+        "Final IS 456 shear, torsion, anchorage and detailing "
+        "verification is required."
+    )
+
+    save_json(
+        result,
+        "RCC_beam_design_BUILD07.json"
+    )
+
+
+# ============================================================
+# BUILD 08
+# RCC SLAB
+# ============================================================
+
+elif module == "🟦 RCC Slab Design":
+
+    st.header(
+        "🟦 RCC Slab Design"
+    )
+
+    Lx = st.number_input(
+        "Short Span Lx (m)",
+        1.0,
+        15.0,
+        4.0
+    )
+
+    Ly = st.number_input(
+        "Long Span Ly (m)",
+        1.0,
+        20.0,
+        5.0
+    )
+
+    thickness = st.number_input(
+        "Slab Thickness (mm)",
+        80,
+        500,
+        125
+    )
+
+    cover = st.number_input(
+        "Cover (mm)",
+        15,
+        50,
+        20
+    )
+
+    fck = st.number_input(
+        "Concrete fck",
+        15.0,
+        80.0,
+        25.0
+    )
+
+    fy = st.number_input(
+        "Steel fy",
+        250.0,
+        700.0,
+        500.0
+    )
+
+    live = st.number_input(
+        "Live Load (kN/m²)",
+        0.5,
+        20.0,
+        2.0
+    )
+
+    finish = st.number_input(
+        "Floor Finish (kN/m²)",
+        0.0,
+        5.0,
+        1.0
+    )
+
+    slab_self_weight = (
+        25 *
+        thickness /
+        1000
+    )
+
+    wu = 1.5 * (
+        slab_self_weight +
+        finish +
+        live
+    )
+
+    Mu = (
+        wu *
+        Lx ** 2 /
+        8
+    )
+
+    d = (
+        thickness -
+        cover -
+        5
+    )
+
+    Ast_flexure = (
+        Mu * 1e6 /
+        (
+            0.87 *
+            fy *
+            0.9 *
+            d
+        )
+        if d > 0
+        else 0
+    )
+
+    Ast_min = (
+        0.0012 *
+        1000 *
+        thickness
+    )
+
+    Ast_required = max(
+        Ast_flexure,
+        Ast_min
+    )
+
+    n, dia, Ast_provided = select_bars(
+        Ast_required,
+        (8, 10, 12, 16, 20)
+    )
+
+    slab_type = (
+        "One-way"
+        if Ly / Lx >= 2
+        else "Two-way"
+    )
+
+    result = {
+
+        "Lx": Lx,
+
+        "Ly": Ly,
+
+        "Slab Type":
+            slab_type,
+
+        "Thickness":
+            thickness,
+
+        "Factored Load":
+            wu,
+
+        "Mu_x":
+            Mu,
+
+        "Ast_required":
+            Ast_required,
+
+        "Ast_provided":
+            Ast_provided,
+
+        "Main Bar":
+            f"{n}-{dia} mm",
+
+        "Status":
+            "PASS / REVIEW",
+
+        "Note":
+            "Two-way coefficients require validated "
+            "IS 456 table implementation."
+    }
+
+    st.session_state.slab_design = result
+
+    st.dataframe(
+        pd.DataFrame(
+            result.items(),
+            columns=[
+                "Parameter",
+                "Value"
+            ]
+        ),
+        use_container_width=True
+    )
+
+    save_json(
+        result,
+        "RCC_slab_design_BUILD08.json"
+    )
+
+
+# ============================================================
+# BUILD 09
+# RCC COLUMN
+# ============================================================
+
+elif module == "🟥 RCC Column Design":
+
+    st.header(
+        "🟥 RCC Column Design"
+    )
+
+    b = st.number_input(
+        "Column b (mm)",
+        150,
+        1500,
+        300
+    )
+
+    D = st.number_input(
+        "Column D (mm)",
+        150,
+        1500,
+        450
+    )
+
+    cover = st.number_input(
+        "Clear Cover (mm)",
+        25,
+        100,
+        40
+    )
+
+    tie_dia = st.number_input(
+        "Tie Diameter (mm)",
+        6,
+        16,
+        8
+    )
+
+    fck = st.number_input(
+        "Concrete fck",
+        15.0,
+        80.0,
+        25.0
+    )
+
+    fy = st.number_input(
+        "Steel fy",
+        250.0,
+        700.0,
+        500.0
+    )
+
+    Pu = st.number_input(
+        "Pu (kN)",
+        0.0,
+        20000.0,
+        float(
+            st.session_state.analysis_results
+            .get(
+                "column",
+                {}
+            )
+            .get(
+                "Pu_service",
+                500
+            ) * 1.5
+        )
+    )
+
+    Mx = st.number_input(
+        "Mux (kN-m)",
+        0.0,
+        5000.0,
+        50.0
+    )
+
+    My = st.number_input(
+        "Muy (kN-m)",
+        0.0,
+        5000.0,
+        50.0
+    )
+
+    effective_length = st.number_input(
+        "Effective Length (m)",
+        1.0,
+        20.0,
+        3.0
+    )
+
+    Ag = b * D
+
+    concrete_area = (
+        0.8 *
+        Ag
+    )
+
+    Asc_required = (
+
+        Pu * 1000 -
+        0.4 * fck *
+        concrete_area
+
+    ) / (
+        0.67 * fy
+    )
+
+    Asc_required = max(
+        0.008 * Ag,
+        Asc_required,
+        0
+    )
+
+    n, dia, Asc_provided = select_bars(
+        Asc_required,
+        (
+            12,
+            16,
+            20,
+            25,
+            28,
+            32
+        )
+    )
+
+    steel_percent = (
+        100 *
+        Asc_provided /
+        Ag
+        if Ag > 0
+        else 0
+    )
+
+    slenderness = (
+        effective_length * 1000 /
+        min(b, D)
+    )
+
+    Mux_capacity = (
+        0.87 *
+        fy *
+        Asc_provided *
+        (D - cover) /
+        1e6
+    )
+
+    Muy_capacity = (
+        0.87 *
+        fy *
+        Asc_provided *
+        (b - cover) /
+        1e6
+    )
+
+    interaction = (
+
+        (
+            Mx /
+            max(
+                Mux_capacity,
+                1e-9
+            )
+        ) ** 1.5
+
+        +
+
+        (
+            My /
+            max(
+                Muy_capacity,
+                1e-9
+            )
+        ) ** 1.5
+    )
+
+    tie_spacing = min(
+        16 * dia,
+        300,
+        min(b, D)
+    )
+
+    result = {
+
+        "Ag":
+            Ag,
+
+        "Asc_required":
+            Asc_required,
+
+        "Asc_provided":
+            Asc_provided,
+
+        "Longitudinal Bars":
+            f"{n}-{dia} mm",
+
+        "Steel Percentage":
+            steel_percent,
+
+        "Tie Diameter":
+            tie_dia,
+
+        "Tie Spacing":
+            tie_spacing,
+
+        "Slenderness":
+            slenderness,
+
+        "Biaxial Interaction Screen":
+            interaction,
+
+        "Status":
+            "PASS / REVIEW",
+
+        "Note":
+            "Biaxial interaction is preliminary screening only."
+    }
+
+    st.session_state.column_design = result
+
+    st.dataframe(
+        pd.DataFrame(
+            result.items(),
+            columns=[
+                "Parameter",
+                "Value"
+            ]
+        ),
+        use_container_width=True
+    )
+
+    save_json(
+        result,
+        "RCC_column_design_BUILD09.json"
+    )
+
+
+# ============================================================
+# BUILD 10
+# FOUNDATION
+# ============================================================
+
+elif module == "⬛ Foundation Design":
+
+    st.header(
+        "⬛ Foundation Design"
+    )
+
+    service_Pu = st.number_input(
+        "Service Pu (kN)",
+        10.0,
+        50000.0,
+        float(
+            st.session_state.analysis_results
+            .get(
+                "column",
+                {}
+            )
+            .get(
+                "Pu_service",
+                500
+            )
+        )
+    )
+
+    factored_Pu = st.number_input(
+        "Factored Pu (kN)",
+        10.0,
+        80000.0,
+        float(
+            service_Pu * 1.5
+        )
+    )
+
+    sbc = st.number_input(
+        "SBC (kN/m²)",
+        25.0,
+        2000.0,
+        float(
+            st.session_state.project.get(
+                "Assumed SBC",
+                150
+            )
+        )
+    )
+
+    L = st.number_input(
+        "Footing Length L (m)",
+        0.5,
+        10.0,
+        2.0
+    )
+
+    B = st.number_input(
+        "Footing Width B (m)",
+        0.5,
+        10.0,
+        2.0
+    )
+
+    depth = st.number_input(
+        "Footing Depth (m)",
+        0.15,
+        2.0,
+        0.45
+    )
+
+    column_size = st.number_input(
+        "Column Size (mm)",
+        150,
+        1500,
+        300
+    )
+
+    Mx = st.number_input(
+        "Mx (kN-m)",
+        0.0,
+        5000.0,
+        0.0
+    )
+
+    My = st.number_input(
+        "My (kN-m)",
+        0.0,
+        5000.0,
+        0.0
+    )
+
+    area = L * B
+
+    q_service = (
+        service_Pu /
+        area
+    )
+
+    ex = (
+        My /
+        service_Pu
+        if service_Pu
+        else 0
+    )
+
+    ey = (
+        Mx /
+        service_Pu
+        if service_Pu
+        else 0
+    )
+
+    qmax = q_service * (
+        1 +
+        6 * ex / L +
+        6 * ey / B
+    )
+
+    qmin = q_service * (
+        1 -
+        6 * ex / L -
+        6 * ey / B
+    )
+
+    projection = (
+        L -
+        column_size / 1000
+    ) / 2
+
+    effective_depth = (
+        depth * 1000 -
+        50 -
+        8
+    )
+
+    Mu_x = (
+        factored_Pu *
+        projection ** 2 /
+        (2 * B)
+    )
+
+    Mu_y = (
+        factored_Pu *
+        projection ** 2 /
+        (2 * L)
+    )
+
+    Ast_x = (
+        Mu_x * 1e6 /
+        (
+            0.87 *
+            500 *
+            0.9 *
+            effective_depth
+        )
+    )
+
+    Ast_y = (
+        Mu_y * 1e6 /
+        (
+            0.87 *
+            500 *
+            0.9 *
+            effective_depth
+        )
+    )
+
+    result = {
+
+        "Required Area":
+            service_Pu / sbc,
+
+        "Provided Area":
+            area,
+
+        "Service Soil Pressure":
+            q_service,
+
+        "qmax":
+            qmax,
+
+        "qmin":
+            qmin,
+
+        "Eccentricity ex":
+            ex,
+
+        "Eccentricity ey":
+            ey,
+
+        "Ast X":
+            Ast_x,
+
+        "Ast Y":
+            Ast_y,
+
+        "Status":
+            "PASS / REVIEW",
+
+        "Note":
+            "Preliminary bearing/shear/punching framework. "
+            "Final geotechnical verification required."
+    }
+
+    st.session_state.foundation_design = result
+
+    st.dataframe(
+        pd.DataFrame(
+            result.items(),
+            columns=[
+                "Parameter",
+                "Value"
+            ]
+        ),
+        use_container_width=True
+    )
+
+    save_json(
+        result,
+        "foundation_design_BUILD10.json"
+    )
+
+
+# ============================================================
+# BUILD 11
 # SAFETY & QC
 # ============================================================
 
 elif module == "🛡️ Safety & QC":
 
-    st.title("🛡️ Structural Safety & QC")
+    st.header(
+        "🛡️ Structural Safety & QC Engine"
+    )
 
     project = st.session_state.project
+
     model = st.session_state.structural_model
+
     analysis = st.session_state.analysis_results
-    beam = st.session_state.beam_design
-    slab = st.session_state.slab_design
-    column = st.session_state.column_design
-    foundation = st.session_state.foundation_design
 
     checks = []
 
-    checks.append([
-        "Project information",
-        "PASS" if project else "MISSING",
-        "Project data availability"
-    ])
+    checks.append(
+        (
+            "Project Data",
+            "PASS"
+            if project
+            else "MISSING"
+        )
+    )
 
-    checks.append([
-        "Structural model",
-        "PASS" if model else "MISSING",
-        "Nodes/members/model"
-    ])
+    checks.append(
+        (
+            "Concrete / Steel",
+            "PASS"
+            if (
+                project.get(
+                    "Concrete Grade"
+                )
+                and
+                project.get(
+                    "Reinforcement Grade"
+                )
+            )
+            else "MISSING"
+        )
+    )
 
-    checks.append([
-        "Gravity analysis",
-        "PASS" if analysis else "MISSING",
-        "Preliminary analysis result"
-    ])
+    checks.append(
+        (
+            "Load Engine",
+            "PASS"
+            if st.session_state.load_data
+            else "MISSING"
+        )
+    )
 
-    checks.append([
-        "Beam design",
-        "PASS" if beam else "REVIEW",
-        "RCC beam design available"
-    ])
+    checks.append(
+        (
+            "Structural Model",
+            "PASS"
+            if (
+                model
+                and
+                model.get("nodes")
+            )
+            else "MISSING"
+        )
+    )
 
-    checks.append([
-        "Slab design",
-        "PASS" if slab else "REVIEW",
-        "RCC slab design available"
-    ])
+    checks.append(
+        (
+            "Gravity Analysis",
+            "PASS"
+            if analysis
+            else "MISSING"
+        )
+    )
 
-    checks.append([
-        "Column design",
-        "PASS" if column else "REVIEW",
-        "RCC column design available"
-    ])
+    checks.append(
+        (
+            "Beam Design",
+            "REVIEW"
+            if st.session_state.beam_design
+            else "MISSING"
+        )
+    )
 
-    checks.append([
-        "Foundation",
-        "PASS" if foundation else "REVIEW",
-        "Foundation design available"
-    ])
+    checks.append(
+        (
+            "Slab Design",
+            "REVIEW"
+            if st.session_state.slab_design
+            else "MISSING"
+        )
+    )
 
-    checks.append([
-        "Seismic analysis",
-        "REVIEW",
-        "Validated modal/seismic solver required"
-    ])
+    checks.append(
+        (
+            "Column Design",
+            "REVIEW"
+            if st.session_state.column_design
+            else "MISSING"
+        )
+    )
 
-    checks.append([
-        "Wind analysis",
-        "REVIEW",
-        "Project-specific wind analysis required"
-    ])
+    checks.append(
+        (
+            "Foundation Design",
+            "REVIEW"
+            if st.session_state.foundation_design
+            else "MISSING"
+        )
+    )
 
-    checks.append([
-        "P-Delta",
-        "REVIEW",
-        "Validated second-order analysis required"
-    ])
+    checks.append(
+        (
+            "Seismic Analysis",
+            "REVIEW"
+        )
+    )
 
-    checks.append([
-        "Biaxial column interaction",
-        "REVIEW",
-        "Validated interaction diagram required"
-    ])
+    checks.append(
+        (
+            "Wind Analysis",
+            "REVIEW"
+        )
+    )
 
-    checks.append([
-        "Geotechnical settlement",
-        "REVIEW",
-        "Soil investigation required"
-    ])
+    checks.append(
+        (
+            "P-Delta / Modal FEM",
+            "REVIEW"
+        )
+    )
+
+    checks.append(
+        (
+            "Engineer Approval",
+            "REQUIRED"
+        )
+    )
 
     qc_df = pd.DataFrame(
         checks,
-        columns=["Check", "Status", "Remarks"]
+        columns=[
+            "Check",
+            "Status"
+        ]
+    )
+
+    if (
+        qc_df["Status"]
+        .isin(
+            [
+                "FAIL",
+                "MISSING"
+            ]
+        )
+        .any()
+    ):
+
+        overall = "RED"
+
+    elif (
+        qc_df["Status"] != "PASS"
+    ).any():
+
+        overall = "AMBER"
+
+    else:
+
+        overall = "GREEN"
+
+    st.metric(
+        "Overall Status",
+        overall
     )
 
     st.dataframe(
         qc_df,
-        use_container_width=True,
-        hide_index=True
+        use_container_width=True
     )
 
-    if any(x[1] == "MISSING" for x in checks):
-        overall = "RED"
-    elif any(x[1] == "REVIEW" for x in checks):
-        overall = "AMBER"
-    else:
-        overall = "GREEN"
-
-    st.subheader("Overall Engineering QC Status")
-
-    if overall == "GREEN":
-        st.success("GREEN — Preliminary QC passed.")
-    elif overall == "AMBER":
-        st.warning("AMBER — Engineer review required.")
-    else:
-        st.error("RED — Missing critical project/design information.")
+    st.warning(
+        "Automated preliminary QC only. "
+        "This is NOT a structural safety certificate."
+    )
 
     st.session_state.safety_qc = {
-        "Overall Status": overall,
-        "Checks": checks,
-        "Generated": datetime.now().isoformat()
+
+        "Overall Status":
+            overall,
+
+        "Checks":
+            checks,
+
+        "Applicable Codes": [
+
+            "IS 456",
+
+            "IS 875 Part 1",
+
+            "IS 875 Part 2",
+
+            "IS 875 Part 3",
+
+            "IS 1893",
+
+            "IS 13920",
+
+            "IS 1786",
+
+            "IS 1904",
+
+            "IS 6403",
+
+            "IS 2911",
+
+            "IS 16700 where applicable"
+        ]
     }
+
+    save_json(
+        st.session_state.safety_qc,
+        "safety_qc_BUILD11.json"
+    )
 
 
 # ============================================================
+# BUILD 12
+# STRUCTURAL DRAWINGS
+# ============================================================
+
+elif module == "📏 Structural Drawings":
+
+    st.header(
+        "📏 Structural Drawing & Auto-Drawing Engine"
+    )
+
+    st.success(
+        "Build 12 Drawing Framework"
+    )
+
+    drawing_items = [
+
+        "Grid & Setting Out",
+
+        "Column Layout",
+
+        "Beam Layout",
+
+        "Foundation Layout",
+
+        "Column Schedule",
+
+        "Beam Schedule",
+
+        "Footing Schedule",
+
+        "Slab Reinforcement Layout",
+
+        "Structural Sections",
+
+        "Staircase Reinforcement",
+
+        "Structural Notes",
+
+        "Title Block",
+
+        "DXF Layer Framework"
+    ]
+
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "Drawing Set":
+                    drawing_items
+            }
+        ),
+        use_container_width=True
+    )
+
+    layers = [
+
+        "GRID",
+
+        "COLUMN",
+
+        "BEAM",
+
+        "SLAB",
+
+        "FOUNDATION",
+
+        "REINFORCEMENT",
+
+        "DIMENSION",
+
+        "TEXT",
+
+        "SECTION",
+
+        "STAIR",
+
+        "WALL",
+
+        "OPENING",
+
+        "CENTERLINE",
+
+        "STRUCTURAL-NOTES",
+
+        "BBS"
+    ]
+
+    st.subheader(
+        "DXF Layer Structure"
+    )
+
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "DXF Layer":
+                    layers
+            }
+        ),
+        use_container_width=True
+    )
+
+    st.text_input(
+        "Drawing Title",
+        "STRUCTURAL DRAWING — RAZA CONSULTANCY ASSOCIATES"
+    )
+
+    st.info(
+        "Final construction drawing requires engineer approval "
+        "before issue."
+    )
+
+
+# ============================================================
+# BUILD 13
 # BBS
 # ============================================================
 
-elif module == "📋 BBS":
+elif module == "🧲 BBS & Reinforcement":
 
-    st.title("📋 Bar Bending Schedule")
+    st.header(
+        "🧲 BBS & Reinforcement"
+    )
 
-    rows = []
+    st.info(
+        "Build 13 — Bar Bending Schedule and reinforcement database."
+    )
 
-    if st.session_state.beam_design:
-        beam = st.session_state.beam_design
+    if st.button(
+        "🔄 Generate Basic BBS"
+    ):
 
-        rows.append([
-            "B1-M1",
-            "Beam",
-            "Typical",
-            beam.get("Main reinforcement", "-"),
-            beam.get("Ast provided (mm²)", 0),
-            1,
-            "Calculated member length",
-            0
-        ])
+        bbs_rows = []
 
-    if st.session_state.column_design:
-        col = st.session_state.column_design
+        design_modules = [
 
-        rows.append([
-            "C1-M1",
-            "Column",
-            "Typical",
-            col.get("Longitudinal reinforcement", "-"),
-            col.get("Ast provided (mm²)", 0),
-            1,
-            "Storey height",
-            0
-        ])
+            (
+                "Beam",
+                st.session_state.beam_design
+            ),
 
-    if st.session_state.foundation_design:
-        fd = st.session_state.foundation_design
+            (
+                "Slab",
+                st.session_state.slab_design
+            ),
 
-        rows.append([
-            "F1-M1",
-            "Footing",
-            "Foundation",
-            "Bottom reinforcement - preliminary",
-            fd.get("Ast X preliminary (mm²/m)", 0),
-            1,
-            "Footing dimension",
-            0
-        ])
+            (
+                "Column",
+                st.session_state.column_design
+            ),
 
-    bbs_df = pd.DataFrame(
-        rows,
-        columns=[
-            "Bar Mark",
-            "Element",
-            "Level",
-            "Description",
-            "Steel Area",
-            "Qty",
-            "Cut Length Basis",
-            "Total Length"
+            (
+                "Foundation",
+                st.session_state.foundation_design
+            )
         ]
-    )
 
-    st.session_state.bbs_data = {
-        "rows": rows
-    }
+        for element, data in design_modules:
 
-    st.dataframe(
-        bbs_df,
-        use_container_width=True,
-        hide_index=True
-    )
+            bars = data.get(
+                "Main Bar",
+                data.get(
+                    "Longitudinal Bars",
+                    ""
+                )
+            )
 
-    st.download_button(
-        "⬇️ Download BBS CSV",
-        df_download(bbs_df, "BBS"),
-        "BBS_BUILD15.csv",
-        "text/csv"
-    )
+            if "-" in str(bars):
+
+                try:
+
+                    parts = (
+                        str(bars)
+                        .split("-")
+                    )
+
+                    quantity = int(
+                        parts[0]
+                    )
+
+                    diameter = float(
+                        parts[1]
+                        .replace(
+                            "mm",
+                            ""
+                        )
+                        .strip()
+                    )
+
+                    cut_length = 4.0
+
+                    total_length = (
+                        quantity *
+                        cut_length
+                    )
+
+                    weight = (
+                        total_length *
+                        bar_area(diameter) *
+                        7850 /
+                        1e9
+                    )
+
+                    bbs_rows.append(
+                        {
+                            "Bar Mark":
+                                f"{element[:1]}1",
+
+                            "Element":
+                                element,
+
+                            "Diameter (mm)":
+                                diameter,
+
+                            "Quantity":
+                                quantity,
+
+                            "Cut Length (m)":
+                                cut_length,
+
+                            "Total Length (m)":
+                                total_length,
+
+                            "Weight (kg)":
+                                weight
+                        }
+                    )
+
+                except Exception:
+
+                    pass
+
+        st.session_state.bbs_data = (
+            bbs_rows
+        )
+
+    if st.session_state.bbs_data:
+
+        bbs_df = pd.DataFrame(
+            st.session_state.bbs_data
+        )
+
+        st.dataframe(
+            bbs_df,
+            use_container_width=True
+        )
+
+        st.download_button(
+            "⬇️ Download BBS CSV",
+            bbs_df.to_csv(
+                index=False
+            ),
+            file_name="BBS_BUILD13.csv",
+            mime="text/csv"
+        )
+
+    else:
+
+        st.info(
+            "Complete Beam / Slab / Column / Foundation design "
+            "and then generate BBS."
+        )
 
 
 # ============================================================
+# BUILD 14
 # BOQ
 # ============================================================
 
 elif module == "📦 BOQ & Quantity":
 
-    st.title("📦 BOQ & Quantity Estimation")
+    st.header(
+        "📦 BOQ & Quantity Estimation"
+    )
 
-    c1, c2 = st.columns(2)
+    col1, col2 = st.columns(2)
 
-    with c1:
-        rcc = st.number_input(
-            "RCC Quantity (m³)",
-            0.0,
-            10000.0,
+    with col1:
+
+        floors = st.number_input(
+            "Floors",
+            1,
+            100,
+            int(
+                st.session_state.project.get(
+                    "Number of Storeys",
+                    2
+                )
+            )
+        )
+
+        floor_area = st.number_input(
+            "Typical Floor Area (m²)",
+            10.0,
+            100000.0,
             100.0
         )
 
-        steel = st.number_input(
-            "Steel Quantity (kg)",
-            0.0,
-            1000000.0,
-            10000.0
-        )
-
-        excavation = st.number_input(
-            "Excavation (m³)",
-            0.0,
-            100000.0,
-            150.0
-        )
-
-        pcc = st.number_input(
-            "PCC (m³)",
-            0.0,
-            10000.0,
-            20.0
-        )
-
-    with c2:
         rcc_rate = st.number_input(
             "RCC Rate (₹/m³)",
-            0.0,
-            100000.0,
-            8000.0
+            1000.0,
+            50000.0,
+            9000.0
         )
 
         steel_rate = st.number_input(
             "Steel Rate (₹/kg)",
-            0.0,
-            500.0,
-            75.0
+            20.0,
+            300.0,
+            80.0
         )
 
-        excavation_rate = st.number_input(
-            "Excavation Rate (₹/m³)",
+    with col2:
+
+        excavation = st.number_input(
+            "Excavation Quantity (m³)",
             0.0,
-            5000.0,
-            300.0
+            100000.0,
+            20.0
         )
 
-        pcc_rate = st.number_input(
-            "PCC Rate (₹/m³)",
+        pcc = st.number_input(
+            "PCC Quantity (m³)",
             0.0,
-            30000.0,
-            6000.0
+            100000.0,
+            5.0
         )
+
+        plaster = st.number_input(
+            "Plaster Quantity (m²)",
+            0.0,
+            500000.0,
+            500.0
+        )
+
+        plaster_rate = st.number_input(
+            "Plaster Rate (₹/m²)",
+            50.0,
+            2000.0,
+            180.0
+        )
+
+    rcc_quantity = st.number_input(
+        "RCC Quantity (m³)",
+        0.0,
+        100000.0,
+        20.0
+    )
+
+    steel_quantity = sum(
+        row.get(
+            "Weight (kg)",
+            0
+        )
+        for row in st.session_state.bbs_data
+    )
 
     items = [
-        ["RCC", rcc, "m³", rcc_rate, rcc * rcc_rate],
-        ["Reinforcement Steel", steel, "kg", steel_rate, steel * steel_rate],
-        ["Excavation", excavation, "m³", excavation_rate, excavation * excavation_rate],
-        ["PCC", pcc, "m³", pcc_rate, pcc * pcc_rate]
+
+        [
+            "RCC",
+            "m³",
+            rcc_quantity,
+            rcc_rate,
+            rcc_quantity *
+            rcc_rate
+        ],
+
+        [
+            "Steel",
+            "kg",
+            steel_quantity,
+            steel_rate,
+            steel_quantity *
+            steel_rate
+        ],
+
+        [
+            "Excavation",
+            "m³",
+            excavation,
+            300,
+            excavation * 300
+        ],
+
+        [
+            "PCC",
+            "m³",
+            pcc,
+            6500,
+            pcc * 6500
+        ],
+
+        [
+            "Plaster",
+            "m²",
+            plaster,
+            plaster_rate,
+            plaster *
+            plaster_rate
+        ]
     ]
 
     boq_df = pd.DataFrame(
         items,
         columns=[
             "Item",
-            "Quantity",
             "Unit",
+            "Quantity",
             "Rate",
             "Amount"
         ]
     )
 
-    subtotal = boq_df["Amount"].sum()
-
-    contingency = 0.03 * subtotal
-
-    grand_total = subtotal + contingency
-
     st.dataframe(
         boq_df,
-        use_container_width=True,
-        hide_index=True
+        use_container_width=True
+    )
+
+    subtotal = boq_df[
+        "Amount"
+    ].sum()
+
+    contingency = (
+        0.03 *
+        subtotal
+    )
+
+    grand_total = (
+        subtotal +
+        contingency
     )
 
     st.metric(
         "Grand Total",
-        f"₹ {grand_total:,.0f}"
+        f"₹{grand_total:,.0f}"
     )
 
     st.session_state.boq_data = {
-        "items": items,
-        "subtotal": subtotal,
-        "contingency": contingency,
-        "grand_total": grand_total
+
+        "items":
+            items,
+
+        "subtotal":
+            subtotal,
+
+        "contingency":
+            contingency,
+
+        "grand_total":
+            grand_total
     }
 
     st.download_button(
-        "⬇️ Download BOQ CSV",
-        df_download(boq_df, "BOQ"),
-        "BOQ_BUILD15.csv",
-        "text/csv"
+        "⬇️ BOQ CSV",
+        boq_df.to_csv(
+            index=False
+        ),
+        file_name="BOQ_BUILD14.csv",
+        mime="text/csv"
+    )
+
+    save_json(
+        st.session_state.boq_data,
+        "boq_BUILD14.json"
     )
 
 
 # ============================================================
-# REPORT PDF FUNCTIONS
-# ============================================================
-
-def footer(canvas, doc):
-
-    canvas.saveState()
-
-    canvas.setFont("Helvetica", 7)
-
-    canvas.drawString(
-        15 * mm,
-        10 * mm,
-        "RAZA CONSULTANCY ASSOCIATES — SHIVPUR VARANASI"
-    )
-
-    canvas.drawRightString(
-        195 * mm,
-        10 * mm,
-        f"Page {doc.page}"
-    )
-
-    canvas.restoreState()
-
-
-def build_report_pdf(data):
-
-    buffer = io.BytesIO()
-
-    doc = SimpleDocTemplate(
-        buffer,
-        pagesize=A4,
-        rightMargin=15 * mm,
-        leftMargin=15 * mm,
-        topMargin=18 * mm,
-        bottomMargin=18 * mm
-    )
-
-    styles = getSampleStyleSheet()
-
-    styles.add(
-        ParagraphStyle(
-            name="ReportTitle",
-            parent=styles["Title"],
-            alignment=TA_CENTER,
-            fontSize=18,
-            leading=22,
-            spaceAfter=10
-        )
-    )
-
-    styles.add(
-        ParagraphStyle(
-            name="SubTitle",
-            parent=styles["Normal"],
-            alignment=TA_CENTER,
-            fontSize=10,
-            leading=14
-        )
-    )
-
-    styles.add(
-        ParagraphStyle(
-            name="Section",
-            parent=styles["Heading2"],
-            fontSize=13,
-            leading=17,
-            spaceBefore=10,
-            spaceAfter=7
-        )
-    )
-
-    story = []
-
-    # COVER
-    story.append(
-        Spacer(1, 25 * mm)
-    )
-
-    story.append(
-        Paragraph(
-            "RAZA CONSULTANCY ASSOCIATES",
-            styles["ReportTitle"]
-        )
-    )
-
-    story.append(
-        Paragraph(
-            "SHIVPUR VARANASI",
-            styles["SubTitle"]
-        )
-    )
-
-    story.append(
-        Spacer(1, 15 * mm)
-    )
-
-    story.append(
-        Paragraph(
-            "STRUCTURAL ENGINEERING DESIGN REPORT",
-            styles["ReportTitle"]
-        )
-    )
-
-    story.append(
-        Paragraph(
-            "Automated Preliminary RCC Structural Design Report",
-            styles["SubTitle"]
-        )
-    )
-
-    story.append(
-        Spacer(1, 15 * mm)
-    )
-
-    project = data["project"]
-
-    cover_table = Table(
-        [
-            ["Project", project.get("Project Name", "-")],
-            ["Client", project.get("Client", "-")],
-            ["Location", project.get("Location", "-")],
-            ["Building Use", project.get("Building Use", "-")],
-            ["Storeys", project.get("Number of Storeys", "-")],
-            ["Concrete", project.get("Concrete Grade", "-")],
-            ["Reinforcement", project.get("Reinforcement Grade", "-")],
-            ["Seismic Zone", project.get("Seismic Zone", "-")],
-            ["Foundation", project.get("Foundation Type", "-")],
-            ["Report Date", datetime.now().strftime("%d-%m-%Y")]
-        ],
-        colWidths=[55 * mm, 115 * mm]
-    )
-
-    cover_table.setStyle(
-        TableStyle([
-            ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
-            ("BACKGROUND", (0, 0), (0, -1), colors.lightgrey),
-            ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("PADDING", (0, 0), (-1, -1), 6)
-        ])
-    )
-
-    story.append(cover_table)
-
-    story.append(PageBreak())
-
-    # DESIGN BASIS
-    story.append(
-        Paragraph("1. DESIGN BASIS", styles["Section"])
-    )
-
-    design_basis = [
-        ["Item", "Value"],
-        ["Structural system", project.get("Structural System", "-")],
-        ["Concrete", project.get("Concrete Grade", "-")],
-        ["Reinforcement", project.get("Reinforcement Grade", "-")],
-        ["Exposure", project.get("Exposure Condition", "-")],
-        ["Soil", project.get("Soil Type", "-")],
-        ["SBC", f"{project.get('Assumed SBC', '-')} kN/m²"],
-        ["Water table", f"{project.get('Water Table Depth', '-')} m"],
-        ["Seismic zone", project.get("Seismic Zone", "-")]
-    ]
-
-    t = Table(
-        design_basis,
-        colWidths=[70 * mm, 100 * mm]
-    )
-
-    t.setStyle(
-        TableStyle([
-            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
-            ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("PADDING", (0, 0), (-1, -1), 5)
-        ])
-    )
-
-    story.append(t)
-
-    # CODES
-    story.append(
-        Paragraph("2. CODES & STANDARDS", styles["Section"])
-    )
-
-    codes = [
-        "IS 456 — Plain and Reinforced Concrete",
-        "IS 875 Part 1 — Dead Loads",
-        "IS 875 Part 2 — Imposed Loads",
-        "IS 875 Part 3 — Wind Loads",
-        "IS 1893 — Earthquake Resistant Design",
-        "IS 13920 — Ductile Detailing",
-        "IS 1786 — High Strength Deformed Steel Bars",
-        "IS 1904 — Structural Safety of Foundations",
-        "IS 6403 — Bearing Capacity of Shallow Foundations",
-        "IS 2911 — Pile Foundations where applicable"
-    ]
-
-    for code in codes:
-        story.append(
-            Paragraph("• " + code, styles["Normal"])
-        )
-
-    # LOADS
-    story.append(
-        Paragraph("3. LOAD SUMMARY", styles["Section"])
-    )
-
-    load_data = data["load_data"]
-
-    load_rows = [["Parameter", "Value"]]
-
-    for k, v in load_data.items():
-        load_rows.append([str(k), str(v)])
-
-    t = Table(
-        load_rows,
-        colWidths=[90 * mm, 80 * mm]
-    )
-
-    t.setStyle(
-        TableStyle([
-            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
-            ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("PADDING", (0, 0), (-1, -1), 4)
-        ])
-    )
-
-    story.append(t)
-
-    # MODEL
-    story.append(
-        Paragraph("4. STRUCTURAL MODEL", styles["Section"])
-    )
-
-    model = data["model"]
-
-    model_rows = [
-        ["Parameter", "Value"],
-        ["X grid", model.get("grid_x", "-")],
-        ["Y grid", model.get("grid_y", "-")],
-        ["X spacing", model.get("spacing_x", "-")],
-        ["Y spacing", model.get("spacing_y", "-")],
-        ["Storeys", model.get("floors", "-")],
-        ["Floor height", model.get("floor_height", "-")],
-        ["Nodes", len(model.get("nodes", []))],
-        ["Columns", len(model.get("columns", []))],
-        ["Beams", len(model.get("beams", []))],
-        ["Slabs", len(model.get("slabs", []))]
-    ]
-
-    t = Table(
-        model_rows,
-        colWidths=[80 * mm, 90 * mm]
-    )
-
-    t.setStyle(
-        TableStyle([
-            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
-            ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("PADDING", (0, 0), (-1, -1), 4)
-        ])
-    )
-
-    story.append(t)
-
-    # ANALYSIS
-    story.append(
-        Paragraph("5. STRUCTURAL ANALYSIS SUMMARY", styles["Section"])
-    )
-
-    analysis = data["analysis"]
-
-    rows = [["Parameter", "Result"]]
-
-    for k, v in analysis.items():
-        rows.append([str(k), str(v)])
-
-    t = Table(
-        rows,
-        colWidths=[90 * mm, 80 * mm]
-    )
-
-    t.setStyle(
-        TableStyle([
-            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
-            ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("PADDING", (0, 0), (-1, -1), 4)
-        ])
-    )
-
-    story.append(t)
-
-    # RCC
-    story.append(
-        Paragraph("6. RCC DESIGN SUMMARY", styles["Section"])
-    )
-
-    for title, design in [
-        ("Beam Design", data["beam"]),
-        ("Slab Design", data["slab"]),
-        ("Column Design", data["column"]),
-        ("Foundation Design", data["foundation"])
-    ]:
-
-        story.append(
-            Paragraph(title, styles["Heading3"])
-        )
-
-        rows = [["Parameter", "Value"]]
-
-        for k, v in design.items():
-            rows.append([str(k), str(v)])
-
-        t = Table(
-            rows,
-            colWidths=[90 * mm, 80 * mm]
-        )
-
-        t.setStyle(
-            TableStyle([
-                ("GRID", (0, 0), (-1, -1), 0.35, colors.grey),
-                ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("PADDING", (0, 0), (-1, -1), 4)
-            ])
-        )
-
-        story.append(t)
-        story.append(Spacer(1, 5 * mm))
-
-    # QC
-    story.append(
-        Paragraph("7. STRUCTURAL SAFETY & QC", styles["Section"])
-    )
-
-    qc = data["qc"]
-
-    qc_rows = [["Check", "Status", "Remarks"]]
-
-    for row in qc.get("Checks", []):
-        qc_rows.append(
-            [
-                str(row[0]),
-                str(row[1]),
-                str(row[2])
-            ]
-        )
-
-    t = Table(
-        qc_rows,
-        colWidths=[55 * mm, 25 * mm, 90 * mm]
-    )
-
-    t.setStyle(
-        TableStyle([
-            ("GRID", (0, 0), (-1, -1), 0.35, colors.grey),
-            ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("PADDING", (0, 0), (-1, -1), 4)
-        ])
-    )
-
-    story.append(t)
-
-    story.append(
-        Paragraph(
-            f"<b>Overall Preliminary QC Status:</b> "
-            f"{qc.get('Overall Status', 'REVIEW')}",
-            styles["Normal"]
-        )
-    )
-
-    # BBS
-    story.append(
-        Paragraph("8. BBS SUMMARY", styles["Section"])
-    )
-
-    bbs_rows = data["bbs"].get("rows", [])
-
-    if bbs_rows:
-
-        rows = [[
-            "Bar Mark",
-            "Element",
-            "Level",
-            "Description",
-            "Steel Area",
-            "Qty"
-        ]]
-
-        for row in bbs_rows:
-            rows.append([
-                row[0],
-                row[1],
-                row[2],
-                row[3],
-                str(row[4]),
-                str(row[5])
-            ])
-
-        t = Table(
-            rows,
-            colWidths=[
-                25 * mm,
-                25 * mm,
-                20 * mm,
-                65 * mm,
-                20 * mm,
-                15 * mm
-            ]
-        )
-
-        t.setStyle(
-            TableStyle([
-                ("GRID", (0, 0), (-1, -1), 0.35, colors.grey),
-                ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("FONTSIZE", (0, 0), (-1, -1), 7),
-                ("PADDING", (0, 0), (-1, -1), 3)
-            ])
-        )
-
-        story.append(t)
-
-    else:
-        story.append(
-            Paragraph(
-                "BBS data not available.",
-                styles["Normal"]
-            )
-        )
-
-    # BOQ
-    story.append(
-        Paragraph("9. BOQ SUMMARY", styles["Section"])
-    )
-
-    boq = data["boq"]
-
-    boq_rows = [
-        ["Description", "Amount"],
-        ["Subtotal", f"₹ {fmt(boq.get('subtotal', 0), 0)}"],
-        ["Contingency", f"₹ {fmt(boq.get('contingency', 0), 0)}"],
-        ["Grand Total", f"₹ {fmt(boq.get('grand_total', 0), 0)}"]
-    ]
-
-    t = Table(
-        boq_rows,
-        colWidths=[100 * mm, 70 * mm]
-    )
-
-    t.setStyle(
-        TableStyle([
-            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
-            ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
-            ("PADDING", (0, 0), (-1, -1), 5)
-        ])
-    )
-
-    story.append(t)
-
-    # LIMITATIONS
-    story.append(
-        Paragraph("10. ENGINEERING LIMITATIONS & DISCLAIMER", styles["Section"])
-    )
-
-    disclaimer = [
-        "This report is generated by an automated preliminary structural engineering framework.",
-        "The software does not replace professional engineering judgement.",
-        "Final structural design shall be verified by a qualified structural engineer.",
-        "Detailed FEM, modal, seismic, wind, P-Delta and soil-structure interaction analysis shall be performed where required.",
-        "Final reinforcement detailing shall comply with the applicable IS Code edition and amendments.",
-        "Geotechnical design shall be based on an appropriate soil investigation report.",
-        "Construction drawings shall be issued only after engineering review and approval."
-    ]
-
-    for item in disclaimer:
-        story.append(
-            Paragraph("• " + item, styles["Normal"])
-        )
-        story.append(Spacer(1, 2))
-
-    story.append(Spacer(1, 12 * mm))
-
-    story.append(
-        Paragraph(
-            "<b>Prepared by:</b> RAZA CONSULTANCY ASSOCIATES",
-            styles["Normal"]
-        )
-    )
-
-    story.append(
-        Paragraph(
-            "<b>Location:</b> SHIVPUR VARANASI",
-            styles["Normal"]
-        )
-    )
-
-    story.append(
-        Paragraph(
-            f"<b>Generated:</b> {datetime.now().strftime('%d-%m-%Y %H:%M')}",
-            styles["Normal"]
-        )
-    )
-
-    doc.build(
-        story,
-        onFirstPage=footer,
-        onLaterPages=footer
-    )
-
-    buffer.seek(0)
-
-    return buffer.getvalue()
-
-
-# ============================================================
+# BUILD 15
 # FINAL STRUCTURAL REPORT
 # ============================================================
 
 elif module == "📑 Final Structural Report":
 
-    st.title("📑 Final Structural Engineering Report")
-
-    st.caption(
-        "BUILD 15 — Professional Report + Engineering Calculation Summary + PDF"
+    st.header(
+        "📑 Final Structural Report — BUILD 15"
     )
 
     project = st.session_state.project
-    load_data = st.session_state.load_data
-    model = st.session_state.structural_model
-    analysis = st.session_state.analysis_results
-    beam = st.session_state.beam_design
-    slab = st.session_state.slab_design
-    column = st.session_state.column_design
-    foundation = st.session_state.foundation_design
-    qc = st.session_state.safety_qc
-    bbs = st.session_state.bbs_data
-    boq = st.session_state.boq_data
-
-    st.subheader("📌 Report Contents")
-
-    report_sections = [
-        "1. Project Information",
-        "2. Design Basis",
-        "3. Applicable IS Codes",
-        "4. Material Properties",
-        "5. Load Summary",
-        "6. Structural Model Summary",
-        "7. Preliminary Analysis Results",
-        "8. RCC Beam Design",
-        "9. RCC Slab Design",
-        "10. RCC Column Design",
-        "11. Foundation Design",
-        "12. Structural Safety & QC",
-        "13. Bar Bending Schedule",
-        "14. BOQ & Quantity Summary",
-        "15. Engineering Limitations & Disclaimer"
-    ]
-
-    for item in report_sections:
-        st.write("✅ " + item)
-
-    st.markdown("---")
 
     if not project:
+
         st.warning(
-            "Project information is not available. Please complete Project module first."
+            "Please save Project data first."
         )
 
-    if not model:
-        st.warning(
-            "Structural Model is not available."
-        )
+    else:
 
-    if not analysis:
-        st.warning(
-            "Analysis result is not available."
-        )
+        report = {
 
-    if st.button(
-        "📄 GENERATE FINAL STRUCTURAL REPORT",
-        type="primary"
-    ):
+            "1. Project Information":
 
-        report_data = {
-            "project": project,
-            "load_data": load_data,
-            "model": model,
-            "analysis": analysis,
-            "beam": beam,
-            "slab": slab,
-            "column": column,
-            "foundation": foundation,
-            "qc": qc,
-            "bbs": bbs,
-            "boq": boq,
-            "generated": datetime.now().isoformat()
+                project,
+
+            "2. Design Basis": {
+
+                "Structural System":
+                    project.get(
+                        "Structural System"
+                    ),
+
+                "Foundation":
+                    project.get(
+                        "Foundation Type"
+                    ),
+
+                "SBC":
+                    project.get(
+                        "Assumed SBC"
+                    ),
+
+                "Seismic Zone":
+                    project.get(
+                        "Seismic Zone"
+                    )
+            },
+
+            "3. Applicable IS Codes": {
+
+                "Codes":
+                    "IS 456; IS 875 Part 1; "
+                    "IS 875 Part 2; IS 875 Part 3; "
+                    "IS 1893; IS 13920; IS 1786; "
+                    "IS 1904; IS 6403; IS 2911; "
+                    "IS 16700 where applicable"
+            },
+
+            "4. Material Properties": {
+
+                "Concrete":
+                    project.get(
+                        "Concrete Grade"
+                    ),
+
+                "Reinforcement":
+                    project.get(
+                        "Reinforcement Grade"
+                    )
+            },
+
+            "5. Load Summary":
+
+                st.session_state.load_data.get(
+                    "loads",
+                    {}
+                ),
+
+            "6. Structural Model Summary": {
+
+                "Nodes":
+                    len(
+                        st.session_state
+                        .structural_model
+                        .get(
+                            "nodes",
+                            []
+                        )
+                    ),
+
+                "Columns":
+                    len(
+                        st.session_state
+                        .structural_model
+                        .get(
+                            "columns",
+                            []
+                        )
+                    ),
+
+                "Beams":
+                    len(
+                        st.session_state
+                        .structural_model
+                        .get(
+                            "beams",
+                            []
+                        )
+                    ),
+
+                "Slabs":
+                    len(
+                        st.session_state
+                        .structural_model
+                        .get(
+                            "slabs",
+                            []
+                        )
+                    )
+            },
+
+            "7. Preliminary Analysis Results":
+
+                st.session_state.analysis_results,
+
+            "8. RCC Beam Design":
+
+                st.session_state.beam_design,
+
+            "9. RCC Slab Design":
+
+                st.session_state.slab_design,
+
+            "10. RCC Column Design":
+
+                st.session_state.column_design,
+
+            "11. Foundation Design":
+
+                st.session_state.foundation_design,
+
+            "12. Structural Safety & QC":
+
+                st.session_state.safety_qc,
+
+            "13. BBS":
+
+                st.session_state.bbs_data,
+
+            "14. BOQ":
+
+                st.session_state.boq_data,
+
+            "15. Limitations": {
+
+                "Statement":
+                    "Preliminary automation only. "
+                    "Final structural design, code verification, "
+                    "geotechnical report, seismic/wind analysis, "
+                    "detailing and construction issue require "
+                    "qualified structural engineer approval."
+            }
         }
 
-        st.session_state.report_data = report_data
-
-        pdf_bytes = build_report_pdf(
-            report_data
-        )
+        st.session_state.report_data = report
 
         st.success(
-            "Professional Structural Engineering Report generated successfully."
+            "✅ Final report data compiled successfully."
+        )
+
+        st.subheader(
+            "Report Contents"
+        )
+
+        report_sections = [
+            "Project Information",
+            "Design Basis",
+            "Applicable IS Codes",
+            "Material Properties",
+            "Load Summary",
+            "Structural Model Summary",
+            "Preliminary Analysis Results",
+            "RCC Beam Design",
+            "RCC Slab Design",
+            "RCC Column Design",
+            "Foundation Design",
+            "Structural Safety & QC",
+            "BBS",
+            "BOQ",
+            "Limitations"
+        ]
+
+        st.dataframe(
+            pd.DataFrame(
+                {
+                    "Section":
+                        report_sections
+                }
+            ),
+            use_container_width=True
         )
 
         st.download_button(
-            "⬇️ DOWNLOAD FINAL STRUCTURAL REPORT PDF",
-            pdf_bytes,
-            "RAZA_STRUCTURAL_FINAL_REPORT_BUILD15.pdf",
-            "application/pdf",
-            type="primary"
-        )
-
-        st.download_button(
-            "⬇️ DOWNLOAD COMPLETE REPORT DATA JSON",
-            json_download(report_data),
-            "RAZA_STRUCTURAL_REPORT_DATA_BUILD15.json",
+            "⬇️ Complete Report JSON",
+            json.dumps(
+                report,
+                indent=2,
+                default=str
+            ),
+            file_name=
+            "RAZA_Final_Report_BUILD15.json",
+            mime=
             "application/json"
         )
 
-    if st.session_state.report_data:
-
-        st.subheader("📊 Report Data Preview")
-
-        preview = {
-            "Project": project.get("Project Name", "-"),
-            "Client": project.get("Client", "-"),
-            "Location": project.get("Location", "-"),
-            "Storeys": project.get("Number of Storeys", "-"),
-            "Concrete": project.get("Concrete Grade", "-"),
-            "Steel": project.get("Reinforcement Grade", "-"),
-            "SBC": project.get("Assumed SBC", "-"),
-            "Seismic Zone": project.get("Seismic Zone", "-"),
-            "QC Status": qc.get("Overall Status", "REVIEW"),
-            "BOQ Grand Total": boq.get("grand_total", 0)
-        }
-
-        st.dataframe(
-            table_from_dict(preview),
-            use_container_width=True,
-            hide_index=True
+        pdf_bytes = build_report_pdf(
+            report
         )
 
-        st.success(
-            "BUILD 15 REPORT MODULE READY."
+        st.download_button(
+            "📄 Download Final PDF Report",
+            pdf_bytes,
+            file_name=
+            "RAZA_Final_Structural_Report_BUILD15.pdf",
+            mime=
+            "application/pdf"
         )
 
         st.info(
-            "Next major stage: construction drawing/DXF-DWG automation, "
-            "advanced detailing and final drawing issue workflow."
-        )
+            "PDF is a professional preliminary automation report. "
+            "All calculations must be reviewed and approved by "
+            "the responsible structural engineer before construction issue."
+                )
