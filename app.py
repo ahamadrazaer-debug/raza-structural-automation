@@ -9,7 +9,7 @@ from datetime import datetime
 
 # ============================================================
 # RAZA STRUCTURAL AUTOMATION
-# BUILD 24 - ARCHITECTURE PLAN READER / GEOMETRY EXTRACTION
+# BUILD 25 - ARCHITECTURE TO STRUCTURAL GRID & MEMBER PROPOSAL
 # RAZA CONSULTANCY ASSOCIATES - SHIVPUR VARANASI
 # ============================================================
 
@@ -42,7 +42,8 @@ DEFAULT_STATE = {
     "model_drawings": {},
     "graphical_drawings": {},
     "architecture_plan": {},
-    "architecture_geometry": {}
+    "architecture_geometry": {},
+    "structural_proposal": {}
 }
 
 for key, value in DEFAULT_STATE.items():
@@ -102,319 +103,329 @@ def json_bytes(data):
     ).encode("utf-8")
 
 
-def get_extension(filename):
-    return os.path.splitext(filename)[1].lower().replace(".", "")
+def unique_sorted(values, tolerance=0.01):
+    result = []
+
+    for value in sorted(values):
+
+        if not result:
+            result.append(value)
+
+        elif abs(value - result[-1]) > tolerance:
+            result.append(value)
+
+    return result
 
 
-def point_distance(p1, p2):
+def make_grid_positions(length, spacing, minimum_lines=2):
+    length = safe_float(length)
+    spacing = safe_float(spacing)
+
+    if length <= 0:
+        return [0.0, 4.0]
+
+    if spacing <= 0:
+        spacing = 4.0
+
+    count = max(
+        minimum_lines,
+        int(math.ceil(length / spacing)) + 1
+    )
+
+    actual_spacing = length / (count - 1)
+
+    return [
+        round(i * actual_spacing, 3)
+        for i in range(count)
+    ]
+
+
+def distance_point_to_grid(
+    x,
+    y,
+    grid_x,
+    grid_y
+):
+    dx = min(
+        abs(x - gx)
+        for gx in grid_x
+    )
+
+    dy = min(
+        abs(y - gy)
+        for gy in grid_y
+    )
+
     return math.sqrt(
-        (p2[0] - p1[0]) ** 2 +
-        (p2[1] - p1[1]) ** 2
+        dx * dx +
+        dy * dy
     )
 
 
-def dxf_entity_to_record(entity, layer):
-    record = {
-        "layer": layer,
-        "type": entity.dxftype()
-    }
-
-    try:
-
-        if entity.dxftype() == "LINE":
-
-            record.update({
-                "x1": float(entity.dxf.start.x),
-                "y1": float(entity.dxf.start.y),
-                "x2": float(entity.dxf.end.x),
-                "y2": float(entity.dxf.end.y),
-                "length": point_distance(
-                    (
-                        entity.dxf.start.x,
-                        entity.dxf.start.y
-                    ),
-                    (
-                        entity.dxf.end.x,
-                        entity.dxf.end.y
-                    )
-                )
-            })
-
-        elif entity.dxftype() == "LWPOLYLINE":
-
-            points = []
-
-            for p in entity.get_points("xy"):
-                points.append([
-                    float(p[0]),
-                    float(p[1])
-                ])
-
-            record["points"] = points
-            record["closed"] = bool(
-                entity.closed
-            )
-
-        elif entity.dxftype() == "POLYLINE":
-
-            points = []
-
-            for vertex in entity.vertices:
-                points.append([
-                    float(vertex.dxf.location.x),
-                    float(vertex.dxf.location.y)
-                ])
-
-            record["points"] = points
-
-        elif entity.dxftype() == "CIRCLE":
-
-            record.update({
-                "cx": float(entity.dxf.center.x),
-                "cy": float(entity.dxf.center.y),
-                "radius": float(entity.dxf.radius)
-            })
-
-        elif entity.dxftype() == "ARC":
-
-            record.update({
-                "cx": float(entity.dxf.center.x),
-                "cy": float(entity.dxf.center.y),
-                "radius": float(entity.dxf.radius),
-                "start_angle": float(entity.dxf.start_angle),
-                "end_angle": float(entity.dxf.end_angle)
-            })
-
-        elif entity.dxftype() in [
-            "TEXT",
-            "MTEXT"
-        ]:
-
-            try:
-                text = entity.dxf.text
-            except Exception:
-                try:
-                    text = entity.text
-                except Exception:
-                    text = ""
-
-            record["text"] = str(text)
-
-    except Exception as exc:
-
-        record["read_error"] = str(exc)
-
-    return record
-
-
-def classify_dxf_layer(layer_name):
-
-    name = str(layer_name).upper()
-
-    if any(x in name for x in [
-        "WALL",
-        "WALLS",
-        "ARCH",
-        "PARTITION"
-    ]):
-        return "WALL"
-
-    if any(x in name for x in [
-        "DOOR",
-        "D"
-    ]) and "DIM" not in name:
-        return "DOOR_CANDIDATE"
-
-    if any(x in name for x in [
-        "WINDOW",
-        "WIN"
-    ]):
-        return "WINDOW_CANDIDATE"
-
-    if any(x in name for x in [
-        "DIM",
-        "DIMENSION"
-    ]):
-        return "DIMENSION"
-
-    if any(x in name for x in [
-        "GRID",
-        "AXIS"
-    ]):
-        return "GRID"
-
-    if any(x in name for x in [
-        "STAIR",
-        "STAIRS"
-    ]):
-        return "STAIR"
-
-    if any(x in name for x in [
-        "COLUMN",
-        "COL",
-        "COLUMNS"
-    ]):
-        return "COLUMN_CANDIDATE"
-
-    if any(x in name for x in [
-        "TEXT",
-        "NOTE",
-        "ROOM"
-    ]):
-        return "TEXT"
-
-    return "OTHER"
-
-
-def read_dxf_file(file_bytes):
-
-    try:
-        import ezdxf
-    except Exception:
-        return {
-            "success": False,
-            "error": (
-                "ezdxf is not installed. "
-                "Add ezdxf to requirements.txt."
-            )
-        }
-
-    try:
-
-        stream = io.BytesIO(file_bytes)
-
-        doc = ezdxf.read(stream)
-
-        modelspace = doc.modelspace()
-
-        entities = []
-
-        layer_summary = {}
-
-        for entity in modelspace:
-
-            layer = str(
-                entity.dxf.layer
-            )
-
-            record = dxf_entity_to_record(
-                entity,
-                layer
-            )
-
-            record["classification"] = (
-                classify_dxf_layer(layer)
-            )
-
-            entities.append(record)
-
-            if layer not in layer_summary:
-                layer_summary[layer] = {
-                    "layer": layer,
-                    "entity_count": 0,
-                    "classification": classify_dxf_layer(layer)
-                }
-
-            layer_summary[layer]["entity_count"] += 1
-
-        return {
-            "success": True,
-            "entity_count": len(entities),
-            "entities": entities,
-            "layers": list(
-                layer_summary.values()
-            ),
-            "layer_count": len(layer_summary)
-        }
-
-    except Exception as exc:
-
-        return {
-            "success": False,
-            "error": str(exc)
-        }
-
-
-def create_geometry_summary(
-    dxf_result,
-    manual_data
+def generate_structural_grid(
+    length,
+    width,
+    spacing_x,
+    spacing_y
 ):
 
-    if not dxf_result.get("success"):
-        return manual_data
-
-    entities = dxf_result.get(
-        "entities",
-        []
+    x_positions = make_grid_positions(
+        length,
+        spacing_x
     )
 
-    summary = {
-        "source": "DXF",
-        "walls": [],
-        "doors": [],
-        "windows": [],
-        "dimensions": [],
-        "grids": [],
-        "stairs": [],
-        "column_candidates": [],
-        "text_objects": [],
-        "other": []
+    y_positions = make_grid_positions(
+        width,
+        spacing_y
+    )
+
+    grid_x = []
+
+    for index, x in enumerate(
+        x_positions
+    ):
+
+        label = chr(
+            65 + index
+        ) if index < 26 else f"X{index + 1}"
+
+        grid_x.append({
+            "label": label,
+            "x": x
+        })
+
+    grid_y = []
+
+    for index, y in enumerate(
+        y_positions
+    ):
+
+        grid_y.append({
+            "label": str(index + 1),
+            "y": y
+        })
+
+    return grid_x, grid_y
+
+
+def generate_columns(
+    grid_x,
+    grid_y
+):
+
+    columns = []
+
+    for gx in grid_x:
+
+        for gy in grid_y:
+
+            columns.append({
+                "id": f"C-{gx['label']}{gy['label']}",
+                "grid_x": gx["label"],
+                "grid_y": gy["label"],
+                "x": gx["x"],
+                "y": gy["y"],
+                "status": "PROPOSED"
+            })
+
+    return columns
+
+
+def generate_beams(
+    grid_x,
+    grid_y
+):
+
+    beams = []
+    counter = 1
+
+    # X direction beams
+    for gy in grid_y:
+
+        for i in range(
+            len(grid_x) - 1
+        ):
+
+            g1 = grid_x[i]
+            g2 = grid_x[i + 1]
+
+            beams.append({
+                "id": f"BX-{counter:03d}",
+                "direction": "X",
+                "grid_line": gy["label"],
+                "start_grid": (
+                    f"{g1['label']}{gy['label']}"
+                ),
+                "end_grid": (
+                    f"{g2['label']}{gy['label']}"
+                ),
+                "x1": g1["x"],
+                "y1": gy["y"],
+                "x2": g2["x"],
+                "y2": gy["y"],
+                "span_m": round(
+                    abs(g2["x"] - g1["x"]),
+                    3
+                ),
+                "status": "PROPOSED"
+            })
+
+            counter += 1
+
+    # Y direction beams
+    for gx in grid_x:
+
+        for i in range(
+            len(grid_y) - 1
+        ):
+
+            g1 = grid_y[i]
+            g2 = grid_y[i + 1]
+
+            beams.append({
+                "id": f"BY-{counter:03d}",
+                "direction": "Y",
+                "grid_line": gx["label"],
+                "start_grid": (
+                    f"{gx['label']}{g1['label']}"
+                ),
+                "end_grid": (
+                    f"{gx['label']}{g2['label']}"
+                ),
+                "x1": gx["x"],
+                "y1": g1["y"],
+                "x2": gx["x"],
+                "y2": g2["y"],
+                "span_m": round(
+                    abs(g2["y"] - g1["y"]),
+                    3
+                ),
+                "status": "PROPOSED"
+            })
+
+            counter += 1
+
+    return beams
+
+
+def generate_slabs(
+    grid_x,
+    grid_y
+):
+
+    slabs = []
+    counter = 1
+
+    for ix in range(
+        len(grid_x) - 1
+    ):
+
+        for iy in range(
+            len(grid_y) - 1
+        ):
+
+            x1 = grid_x[ix]["x"]
+            x2 = grid_x[ix + 1]["x"]
+
+            y1 = grid_y[iy]["y"]
+            y2 = grid_y[iy + 1]["y"]
+
+            lx = abs(x2 - x1)
+            ly = abs(y2 - y1)
+
+            slab_type = (
+                "ONE-WAY"
+                if max(lx, ly) / min(lx, ly) >= 2
+                else "TWO-WAY"
+            )
+
+            slabs.append({
+                "id": f"S-{counter:03d}",
+                "x1": x1,
+                "y1": y1,
+                "x2": x2,
+                "y2": y2,
+                "Lx_m": round(
+                    min(lx, ly),
+                    3
+                ),
+                "Ly_m": round(
+                    max(lx, ly),
+                    3
+                ),
+                "area_m2": round(
+                    lx * ly,
+                    3
+                ),
+                "type": slab_type,
+                "status": "PROPOSED"
+            })
+
+            counter += 1
+
+    return slabs
+
+
+def create_architecture_based_proposal(
+    length,
+    width,
+    spacing_x,
+    spacing_y,
+    floor_height,
+    storeys,
+    system
+):
+
+    grid_x, grid_y = generate_structural_grid(
+        length,
+        width,
+        spacing_x,
+        spacing_y
+    )
+
+    columns = generate_columns(
+        grid_x,
+        grid_y
+    )
+
+    beams = generate_beams(
+        grid_x,
+        grid_y
+    )
+
+    slabs = generate_slabs(
+        grid_x,
+        grid_y
+    )
+
+    return {
+        "created_at": datetime.now().isoformat(),
+        "design_basis": {
+            "length_m": length,
+            "width_m": width,
+            "grid_spacing_x_m": spacing_x,
+            "grid_spacing_y_m": spacing_y,
+            "floor_height_m": floor_height,
+            "storeys": storeys,
+            "structural_system": system
+        },
+        "grid_x": grid_x,
+        "grid_y": grid_y,
+        "columns": columns,
+        "beams": beams,
+        "slabs": slabs,
+        "status": "PRELIMINARY PROPOSAL",
+        "engineer_approval": "PENDING"
     }
-
-    mapping = {
-        "WALL": "walls",
-        "DOOR_CANDIDATE": "doors",
-        "WINDOW_CANDIDATE": "windows",
-        "DIMENSION": "dimensions",
-        "GRID": "grids",
-        "STAIR": "stairs",
-        "COLUMN_CANDIDATE": "column_candidates",
-        "TEXT": "text_objects",
-        "OTHER": "other"
-    }
-
-    for entity in entities:
-
-        classification = entity.get(
-            "classification",
-            "OTHER"
-        )
-
-        destination = mapping.get(
-            classification,
-            "other"
-        )
-
-        summary[destination].append(
-            entity
-        )
-
-    summary["counts"] = {
-        "walls": len(summary["walls"]),
-        "doors": len(summary["doors"]),
-        "windows": len(summary["windows"]),
-        "dimensions": len(summary["dimensions"]),
-        "grids": len(summary["grids"]),
-        "stairs": len(summary["stairs"]),
-        "column_candidates": len(
-            summary["column_candidates"]
-        ),
-        "text_objects": len(
-            summary["text_objects"]
-        ),
-        "other": len(summary["other"])
-    }
-
-    summary["manual_data"] = manual_data
-
-    return summary
 
 
 # ============================================================
 # HEADER
 # ============================================================
 
-st.title("🏗️ RAZA STRUCTURAL AUTOMATION")
+st.title(
+    "🏗️ RAZA STRUCTURAL AUTOMATION"
+)
 
 st.caption(
     "RAZA CONSULTANCY ASSOCIATES — SHIVPUR VARANASI"
@@ -422,8 +433,8 @@ st.caption(
 
 st.markdown(
     """
-    **Architecture → Geometry → Structural Proposal → Analysis
-    → RCC Design → Foundation → Drawings → BBS → BOQ**
+    **Architecture → Structural Grid → Column/Beam Proposal
+    → Structural Model → Analysis → RCC Design**
     """
 )
 
@@ -435,6 +446,7 @@ st.divider()
 # ============================================================
 
 MODULES = [
+    "🏗️ BUILD 25 — Structural Proposal",
     "📐 BUILD 24 — Architecture Reader",
     "🏠 BUILD 23 — Architecture Plan",
     "📊 Dashboard",
@@ -469,1063 +481,1022 @@ module = st.sidebar.radio(
 st.sidebar.divider()
 
 st.sidebar.caption(
-    "BUILD 24"
+    "BUILD 25"
 )
 
 st.sidebar.caption(
-    "Architecture Geometry Reader"
+    "Architecture → Structural Proposal"
 )
+
+
+# ============================================================
+# BUILD 25
+# ============================================================
+
+if module == "🏗️ BUILD 25 — Structural Proposal":
+
+    st.header(
+        "🏗️ BUILD 25 — Architecture → Structural Proposal"
+    )
+
+    st.info(
+        "This module converts verified architectural dimensions "
+        "into a preliminary structural grid and member proposal."
+    )
+
+    architecture = (
+        st.session_state.architecture_plan
+    )
+
+    geometry = (
+        st.session_state.architecture_geometry
+    )
+
+    # --------------------------------------------------------
+    # INPUT STATUS
+    # --------------------------------------------------------
+
+    st.subheader(
+        "1️⃣ Input Verification"
+    )
+
+    c1, c2, c3, c4 = st.columns(4)
+
+    c1.metric(
+        "Architecture Plan",
+        "AVAILABLE"
+        if architecture
+        else "MISSING"
+    )
+
+    c2.metric(
+        "Geometry",
+        "AVAILABLE"
+        if geometry
+        else "MISSING"
+    )
+
+    c3.metric(
+        "Engineer Geometry Review",
+        geometry.get(
+            "review_status",
+            "PENDING"
+        )
+        if geometry
+        else "PENDING"
+    )
+
+    c4.metric(
+        "Structural Proposal",
+        "GENERATED"
+        if st.session_state.structural_proposal
+        else "NOT GENERATED"
+    )
+
+    if not architecture:
+
+        st.error(
+            "Architecture Plan is missing. "
+            "Complete BUILD 23 first."
+        )
+
+    elif not geometry:
+
+        st.warning(
+            "Architecture geometry is not available. "
+            "Complete BUILD 24 first."
+        )
+
+    else:
+
+        st.divider()
+
+        # ----------------------------------------------------
+        # BUILDING DIMENSIONS
+        # ----------------------------------------------------
+
+        st.subheader(
+            "2️⃣ Verified Building Geometry"
+        )
+
+        c1, c2 = st.columns(2)
+
+        with c1:
+
+            default_length = safe_float(
+                architecture.get(
+                    "overall_length_m",
+                    geometry.get(
+                        "manual_data",
+                        {}
+                    ).get(
+                        "verified_length_m",
+                        16.0
+                    )
+                ),
+                16.0
+            )
+
+            building_length = st.number_input(
+                "Building Length (m)",
+                min_value=1.0,
+                value=max(
+                    1.0,
+                    default_length
+                ),
+                step=0.1
+            )
+
+        with c2:
+
+            default_width = safe_float(
+                architecture.get(
+                    "overall_width_m",
+                    geometry.get(
+                        "manual_data",
+                        {}
+                    ).get(
+                        "verified_width_m",
+                        12.0
+                    )
+                ),
+                12.0
+            )
+
+            building_width = st.number_input(
+                "Building Width (m)",
+                min_value=1.0,
+                value=max(
+                    1.0,
+                    default_width
+                ),
+                step=0.1
+            )
+
+        # ----------------------------------------------------
+        # STOREYS
+        # ----------------------------------------------------
+
+        c1, c2, c3 = st.columns(3)
+
+        with c1:
+
+            default_floors = safe_int(
+                st.session_state.project.get(
+                    "Number of Storeys",
+                    geometry.get(
+                        "manual_data",
+                        {}
+                    ).get(
+                        "floors",
+                        1
+                    )
+                ),
+                1
+            )
+
+            storeys = st.number_input(
+                "Number of Storeys",
+                min_value=1,
+                value=max(
+                    1,
+                    default_floors
+                )
+            )
+
+        with c2:
+
+            floor_height = st.number_input(
+                "Typical Floor Height (m)",
+                min_value=2.0,
+                value=safe_float(
+                    architecture.get(
+                        "floor_height_m",
+                        3.0
+                    ),
+                    3.0
+                ),
+                step=0.1
+            )
+
+        with c3:
+
+            structural_system = st.selectbox(
+                "Structural System",
+                [
+                    "RCC Moment Resisting Frame",
+                    "RCC Frame + Shear Wall",
+                    "Engineer to Decide"
+                ]
+            )
+
+        # ----------------------------------------------------
+        # GRID SETTINGS
+        # ----------------------------------------------------
+
+        st.divider()
+
+        st.subheader(
+            "3️⃣ Preliminary Structural Grid"
+        )
+
+        st.caption(
+            "Grid spacing should follow architecture as far as "
+            "practical. Final grid requires engineer approval."
+        )
+
+        c1, c2, c3 = st.columns(3)
+
+        with c1:
+
+            spacing_x = st.number_input(
+                "Preferred X Grid Spacing (m)",
+                min_value=1.0,
+                max_value=12.0,
+                value=4.0,
+                step=0.25
+            )
+
+        with c2:
+
+            spacing_y = st.number_input(
+                "Preferred Y Grid Spacing (m)",
+                min_value=1.0,
+                max_value=12.0,
+                value=4.0,
+                step=0.25
+            )
+
+        with c3:
+
+            grid_tolerance = st.number_input(
+                "Grid Tolerance (m)",
+                min_value=0.01,
+                max_value=1.0,
+                value=0.20,
+                step=0.01
+            )
+
+        # ----------------------------------------------------
+        # MEMBER SIZE OPTIONS
+        # ----------------------------------------------------
+
+        st.subheader(
+            "4️⃣ Preliminary Member Sizes"
+        )
+
+        c1, c2, c3, c4 = st.columns(4)
+
+        with c1:
+
+            column_b = st.number_input(
+                "Column Width (mm)",
+                min_value=200,
+                max_value=1000,
+                value=300,
+                step=25
+            )
+
+        with c2:
+
+            column_d = st.number_input(
+                "Column Depth (mm)",
+                min_value=200,
+                max_value=1000,
+                value=450,
+                step=25
+            )
+
+        with c3:
+
+            beam_b = st.number_input(
+                "Beam Width (mm)",
+                min_value=150,
+                max_value=600,
+                value=230,
+                step=10
+            )
+
+        with c4:
+
+            beam_d = st.number_input(
+                "Beam Depth (mm)",
+                min_value=250,
+                max_value=1000,
+                value=450,
+                step=25
+            )
+
+        slab_t = st.number_input(
+            "Preliminary Slab Thickness (mm)",
+            min_value=100,
+            max_value=300,
+            value=125,
+            step=5
+        )
+
+        # ----------------------------------------------------
+        # GENERATE
+        # ----------------------------------------------------
+
+        st.divider()
+
+        if st.button(
+            "🏗️ GENERATE STRUCTURAL PROPOSAL",
+            type="primary",
+            use_container_width=True
+        ):
+
+            proposal = create_architecture_based_proposal(
+                building_length,
+                building_width,
+                spacing_x,
+                spacing_y,
+                floor_height,
+                storeys,
+                structural_system
+            )
+
+            proposal[
+                "member_sizes"
+            ] = {
+                "column_b_mm": column_b,
+                "column_d_mm": column_d,
+                "beam_b_mm": beam_b,
+                "beam_d_mm": beam_d,
+                "slab_thickness_mm": slab_t
+            }
+
+            proposal[
+                "grid_tolerance_m"
+            ] = grid_tolerance
+
+            st.session_state.structural_proposal = proposal
+
+            st.success(
+                "Preliminary structural grid and member proposal generated."
+            )
+
+        # ----------------------------------------------------
+        # DISPLAY PROPOSAL
+        # ----------------------------------------------------
+
+        proposal = (
+            st.session_state.structural_proposal
+        )
+
+        if proposal:
+
+            st.divider()
+
+            st.subheader(
+                "📊 Proposal Summary"
+            )
+
+            grid_x = proposal.get(
+                "grid_x",
+                []
+            )
+
+            grid_y = proposal.get(
+                "grid_y",
+                []
+            )
+
+            columns = proposal.get(
+                "columns",
+                []
+            )
+
+            beams = proposal.get(
+                "beams",
+                []
+            )
+
+            slabs = proposal.get(
+                "slabs",
+                []
+            )
+
+            c1, c2, c3, c4 = st.columns(4)
+
+            c1.metric(
+                "X Grid Lines",
+                len(grid_x)
+            )
+
+            c2.metric(
+                "Y Grid Lines",
+                len(grid_y)
+            )
+
+            c3.metric(
+                "Columns",
+                len(columns)
+            )
+
+            c4.metric(
+                "Beams",
+                len(beams)
+            )
+
+            c1, c2 = st.columns(2)
+
+            c1.metric(
+                "Slab Panels",
+                len(slabs)
+            )
+
+            c2.metric(
+                "Storeys",
+                proposal.get(
+                    "design_basis",
+                    {}
+                ).get(
+                    "storeys",
+                    1
+                )
+            )
+
+            # ------------------------------------------------
+            # GRID TABLE
+            # ------------------------------------------------
+
+            st.subheader(
+                "📐 Structural Grid"
+            )
+
+            grid_x_df = pd.DataFrame(
+                grid_x
+            )
+
+            grid_y_df = pd.DataFrame(
+                grid_y
+            )
+
+            c1, c2 = st.columns(2)
+
+            with c1:
+
+                st.write(
+                    "X Grid"
+                )
+
+                st.dataframe(
+                    grid_x_df,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            with c2:
+
+                st.write(
+                    "Y Grid"
+                )
+
+                st.dataframe(
+                    grid_y_df,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            # ------------------------------------------------
+            # COLUMN PROPOSAL
+            # ------------------------------------------------
+
+            st.divider()
+
+            st.subheader(
+                "🏢 Column Proposal"
+            )
+
+            column_df = pd.DataFrame(
+                columns
+            )
+
+            if not column_df.empty:
+
+                column_df[
+                    "Preliminary Size"
+                ] = (
+                    f"{column_b} × {column_d} mm"
+                )
+
+                st.dataframe(
+                    column_df,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            # ------------------------------------------------
+            # BEAM PROPOSAL
+            # ------------------------------------------------
+
+            st.subheader(
+                "🔩 Beam Proposal"
+            )
+
+            beam_df = pd.DataFrame(
+                beams
+            )
+
+            if not beam_df.empty:
+
+                beam_df[
+                    "Preliminary Size"
+                ] = (
+                    f"{beam_b} × {beam_d} mm"
+                )
+
+                st.dataframe(
+                    beam_df,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            # ------------------------------------------------
+            # SLAB PROPOSAL
+            # ------------------------------------------------
+
+            st.subheader(
+                "🟫 Slab Panel Proposal"
+            )
+
+            slab_df = pd.DataFrame(
+                slabs
+            )
+
+            if not slab_df.empty:
+
+                slab_df[
+                    "Preliminary Thickness"
+                ] = (
+                    f"{slab_t} mm"
+                )
+
+                st.dataframe(
+                    slab_df,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            # ------------------------------------------------
+            # LONG SPAN WARNING
+            # ------------------------------------------------
+
+            st.divider()
+
+            st.subheader(
+                "⚠️ Structural Geometry QC"
+            )
+
+            warnings = []
+
+            for beam in beams:
+
+                span = safe_float(
+                    beam.get(
+                        "span_m",
+                        0
+                    )
+                )
+
+                if span > 7.5:
+
+                    warnings.append({
+                        "Element": beam.get(
+                            "id",
+                            ""
+                        ),
+                        "Issue": (
+                            f"Large preliminary span "
+                            f"{span:.2f} m"
+                        ),
+                        "Status": "REVIEW"
+                    })
+
+            for slab in slabs:
+
+                lx = safe_float(
+                    slab.get(
+                        "Lx_m",
+                        0
+                    )
+                )
+
+                ly = safe_float(
+                    slab.get(
+                        "Ly_m",
+                        0
+                    )
+                )
+
+                if max(lx, ly) > 6.0:
+
+                    warnings.append({
+                        "Element": slab.get(
+                            "id",
+                            ""
+                        ),
+                        "Issue": (
+                            f"Large slab panel "
+                            f"{max(lx, ly):.2f} m"
+                        ),
+                        "Status": "REVIEW"
+                    })
+
+            if warnings:
+
+                st.dataframe(
+                    pd.DataFrame(
+                        warnings
+                    ),
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            else:
+
+                st.success(
+                    "No preliminary large-span warning detected."
+                )
+
+            # ------------------------------------------------
+            # ENGINEER APPROVAL
+            # ------------------------------------------------
+
+            st.divider()
+
+            st.subheader(
+                "👷 Engineer Approval"
+            )
+
+            approval = st.selectbox(
+                "Structural Proposal Status",
+                [
+                    "PENDING REVIEW",
+                    "APPROVED FOR STRUCTURAL MODEL",
+                    "MODIFICATION REQUIRED",
+                    "REJECTED"
+                ]
+            )
+
+            approval_notes = st.text_area(
+                "Engineer Proposal Notes",
+                placeholder=(
+                    "Enter required changes to grid, "
+                    "column positions, beam lines, slab panels "
+                    "or structural system."
+                )
+            )
+
+            proposal[
+                "engineer_approval"
+            ] = approval
+
+            proposal[
+                "engineer_notes"
+            ] = approval_notes
+
+            proposal[
+                "reviewed_at"
+            ] = datetime.now().isoformat()
+
+            # ------------------------------------------------
+            # CREATE STRUCTURAL MODEL
+            # ------------------------------------------------
+
+            st.divider()
+
+            if approval == (
+                "APPROVED FOR STRUCTURAL MODEL"
+            ):
+
+                if st.button(
+                    "➡️ CREATE STRUCTURAL MODEL FROM APPROVED PROPOSAL",
+                    type="primary",
+                    use_container_width=True
+                ):
+
+                    model_nodes = []
+
+                    for z in range(
+                        storeys + 1
+                    ):
+
+                        elevation = (
+                            z * floor_height
+                        )
+
+                        for gx in grid_x:
+
+                            for gy in grid_y:
+
+                                model_nodes.append({
+                                    "id": len(
+                                        model_nodes
+                                    ) + 1,
+                                    "grid": (
+                                        f"{gx['label']}"
+                                        f"{gy['label']}"
+                                    ),
+                                    "x": gx["x"],
+                                    "y": gy["y"],
+                                    "z": elevation
+                                })
+
+                    structural_model = {
+                        "source": "BUILD 25",
+                        "source_architecture": (
+                            architecture.get(
+                                "file_name",
+                                ""
+                            )
+                        ),
+                        "nodes": model_nodes,
+                        "columns": columns,
+                        "beams": beams,
+                        "slabs": slabs,
+                        "grid_x": grid_x,
+                        "grid_y": grid_y,
+                        "storeys": storeys,
+                        "floor_height": floor_height,
+                        "member_sizes": proposal.get(
+                            "member_sizes",
+                            {}
+                        ),
+                        "status": (
+                            "PRELIMINARY MODEL"
+                        ),
+                        "created_at": datetime.now().isoformat()
+                    }
+
+                    st.session_state.structural_model = (
+                        structural_model
+                    )
+
+                    proposal[
+                        "structural_model_created"
+                    ] = True
+
+                    st.success(
+                        "Structural Model created from approved proposal."
+                    )
+
+            else:
+
+                st.info(
+                    "Engineer approval is required before "
+                    "creating the structural model."
+                )
+
+            # ------------------------------------------------
+            # SAVE PROPOSAL
+            # ------------------------------------------------
+
+            st.divider()
+
+            if st.button(
+                "💾 SAVE STRUCTURAL PROPOSAL",
+                use_container_width=True
+            ):
+
+                st.session_state.structural_proposal = (
+                    proposal
+                )
+
+                st.success(
+                    "Structural proposal saved."
+                )
+
+            # ------------------------------------------------
+            # DOWNLOAD
+            # ------------------------------------------------
+
+            st.download_button(
+                "⬇️ Download Structural Proposal JSON",
+                data=json_bytes(
+                    proposal
+                ),
+                file_name=(
+                    "RAZA_STRUCTURAL_PROPOSAL_BUILD25.json"
+                ),
+                mime="application/json",
+                use_container_width=True
+            )
+
+            # ------------------------------------------------
+            # CSV EXPORTS
+            # ------------------------------------------------
+
+            if not column_df.empty:
+
+                st.download_button(
+                    "⬇️ Download Column Proposal CSV",
+                    data=column_df.to_csv(
+                        index=False
+                    ).encode("utf-8"),
+                    file_name=(
+                        "RAZA_COLUMN_PROPOSAL_BUILD25.csv"
+                    ),
+                    mime="text/csv"
+                )
+
+            if not beam_df.empty:
+
+                st.download_button(
+                    "⬇️ Download Beam Proposal CSV",
+                    data=beam_df.to_csv(
+                        index=False
+                    ).encode("utf-8"),
+                    file_name=(
+                        "RAZA_BEAM_PROPOSAL_BUILD25.csv"
+                    ),
+                    mime="text/csv"
+                )
+
+            if not slab_df.empty:
+
+                st.download_button(
+                    "⬇️ Download Slab Proposal CSV",
+                    data=slab_df.to_csv(
+                        index=False
+                    ).encode("utf-8"),
+                    file_name=(
+                        "RAZA_SLAB_PROPOSAL_BUILD25.csv"
+                    ),
+                    mime="text/csv"
+                )
+
+            # ------------------------------------------------
+            # WORKFLOW
+            # ------------------------------------------------
+
+            st.divider()
+
+            st.subheader(
+                "🔄 Architecture-to-Structure Workflow"
+            )
+
+            workflow = pd.DataFrame({
+                "Stage": [
+                    "Architecture Upload",
+                    "Architecture Geometry",
+                    "Structural Grid",
+                    "Column Proposal",
+                    "Beam Proposal",
+                    "Slab Proposal",
+                    "Engineer Approval",
+                    "Structural Model",
+                    "Load Engine",
+                    "Analysis",
+                    "RCC Design",
+                    "Foundation"
+                ],
+                "Build": [
+                    "23",
+                    "24",
+                    "25",
+                    "25",
+                    "25",
+                    "25",
+                    "25",
+                    "25",
+                    "04",
+                    "06",
+                    "07-10",
+                    "10"
+                ],
+                "Status": [
+                    "DONE",
+                    "DONE",
+                    "CURRENT",
+                    "CURRENT",
+                    "CURRENT",
+                    "CURRENT",
+                    "CURRENT",
+                    "AFTER APPROVAL",
+                    "AVAILABLE",
+                    "AVAILABLE",
+                    "AVAILABLE",
+                    "AVAILABLE"
+                ]
+            })
+
+            st.dataframe(
+                workflow,
+                use_container_width=True,
+                hide_index=True
+            )
+
+    st.warning(
+        "Engineering disclaimer: BUILD 25 produces a preliminary "
+        "structural proposal. Column locations, beam lines, slab "
+        "systems and member sizes must be verified through structural "
+        "analysis and approved by a qualified structural engineer."
+    )
 
 
 # ============================================================
 # BUILD 24
 # ============================================================
 
-if module == "📐 BUILD 24 — Architecture Reader":
+elif module == "📐 BUILD 24 — Architecture Reader":
 
     st.header(
-        "📐 BUILD 24 — Architecture Plan Reader"
+        "📐 BUILD 24 — Architecture Reader"
     )
 
-    st.info(
-        "This module reads the uploaded architecture plan and "
-        "creates a structural-useful geometry dataset. "
-        "It does NOT automatically approve structural columns "
-        "or modify the architectural plan."
-    )
+    if st.session_state.architecture_geometry:
 
-    # --------------------------------------------------------
-    # CHECK INPUT
-    # --------------------------------------------------------
-
-    architecture = (
-        st.session_state.architecture_plan
-    )
-
-    if not architecture:
-
-        st.warning(
-            "Architecture plan is not registered yet."
+        geometry = (
+            st.session_state.architecture_geometry
         )
 
-        st.markdown(
-            """
-            ### First step
-
-            Open:
-
-            **🏠 BUILD 23 — Architecture Plan**
-
-            Upload the architectural PDF, image or DXF and save it.
-            """
+        st.success(
+            "Architecture geometry is available."
         )
+
+        if "counts" in geometry:
+
+            counts = geometry[
+                "counts"
+            ]
+
+            df = pd.DataFrame([
+                {
+                    "Element": "Walls",
+                    "Count": counts.get(
+                        "walls",
+                        0
+                    )
+                },
+                {
+                    "Element": "Doors",
+                    "Count": counts.get(
+                        "doors",
+                        0
+                    )
+                },
+                {
+                    "Element": "Windows",
+                    "Count": counts.get(
+                        "windows",
+                        0
+                    )
+                },
+                {
+                    "Element": "Dimensions",
+                    "Count": counts.get(
+                        "dimensions",
+                        0
+                    )
+                },
+                {
+                    "Element": "Grid",
+                    "Count": counts.get(
+                        "grids",
+                        0
+                    )
+                },
+                {
+                    "Element": "Stairs",
+                    "Count": counts.get(
+                        "stairs",
+                        0
+                    )
+                },
+                {
+                    "Element": "Column Candidates",
+                    "Count": counts.get(
+                        "column_candidates",
+                        0
+                    )
+                }
+            ])
+
+            st.dataframe(
+                df,
+                use_container_width=True,
+                hide_index=True
+            )
+
+        st.json({
+            "review_status": geometry.get(
+                "review_status",
+                "PENDING"
+            ),
+            "source": geometry.get(
+                "source",
+                "UNKNOWN"
+            )
+        })
 
     else:
 
-        st.success(
-            "Architecture plan input is available."
-        )
-
-        c1, c2, c3, c4 = st.columns(4)
-
-        c1.metric(
-            "File",
-            architecture.get(
-                "file_name",
-                "Unknown"
-            )
-        )
-
-        c2.metric(
-            "Type",
-            architecture.get(
-                "file_type",
-                "Unknown"
-            )
-        )
-
-        c3.metric(
-            "Plan Type",
-            architecture.get(
-                "plan_type",
-                "Not Defined"
-            )
-        )
-
-        c4.metric(
-            "Approval",
-            architecture.get(
-                "engineer_approval",
-                "PENDING"
-            )
-        )
-
-        st.divider()
-
-        # ----------------------------------------------------
-        # DXF READER
-        # ----------------------------------------------------
-
-        file_type = architecture.get(
-            "file_type",
-            ""
-        ).lower()
-
-        uploaded_file = st.file_uploader(
-            "Re-upload Architecture File for Geometry Reading",
-            type=[
-                "dxf",
-                "pdf",
-                "png",
-                "jpg",
-                "jpeg",
-                "dwg"
-            ]
-        )
-
-        st.caption(
-            "For actual geometry extraction, DXF is currently "
-            "the preferred CAD input."
-        )
-
-        if uploaded_file is not None:
-
-            current_type = get_extension(
-                uploaded_file.name
-            )
-
-            file_bytes = uploaded_file.getvalue()
-
-            # ------------------------------------------------
-            # DXF
-            # ------------------------------------------------
-
-            if current_type == "dxf":
-
-                st.subheader(
-                    "🔍 DXF Geometry Extraction"
-                )
-
-                with st.spinner(
-                    "Reading DXF geometry..."
-                ):
-
-                    result = read_dxf_file(
-                        file_bytes
-                    )
-
-                if result.get("success"):
-
-                    st.success(
-                        "DXF geometry read successfully."
-                    )
-
-                    c1, c2, c3 = st.columns(3)
-
-                    c1.metric(
-                        "Entities",
-                        result.get(
-                            "entity_count",
-                            0
-                        )
-                    )
-
-                    c2.metric(
-                        "Layers",
-                        result.get(
-                            "layer_count",
-                            0
-                        )
-                    )
-
-                    c3.metric(
-                        "Reader",
-                        "DXF"
-                    )
-
-                    st.subheader(
-                        "Layer Classification"
-                    )
-
-                    layer_df = pd.DataFrame(
-                        result.get(
-                            "layers",
-                            []
-                        )
-                    )
-
-                    if not layer_df.empty:
-
-                        st.dataframe(
-                            layer_df,
-                            use_container_width=True,
-                            hide_index=True
-                        )
-
-                    # ----------------------------------------
-                    # MANUAL ARCHITECTURE INPUT
-                    # ----------------------------------------
-
-                    st.divider()
-
-                    st.subheader(
-                        "🏠 Manual Architecture Verification"
-                    )
-
-                    st.caption(
-                        "These values are verification inputs. "
-                        "Detected geometry must be checked against "
-                        "the original architectural drawing."
-                    )
-
-                    c1, c2 = st.columns(2)
-
-                    with c1:
-
-                        manual_length = st.number_input(
-                            "Verified Building Length (m)",
-                            min_value=0.0,
-                            value=safe_float(
-                                architecture.get(
-                                    "overall_length_m",
-                                    0
-                                )
-                            ),
-                            step=0.1
-                        )
-
-                        manual_width = st.number_input(
-                            "Verified Building Width (m)",
-                            min_value=0.0,
-                            value=safe_float(
-                                architecture.get(
-                                    "overall_width_m",
-                                    0
-                                )
-                            ),
-                            step=0.1
-                        )
-
-                    with c2:
-
-                        manual_floors = st.number_input(
-                            "Number of Floors",
-                            min_value=1,
-                            value=safe_int(
-                                st.session_state.project.get(
-                                    "Number of Storeys",
-                                    1
-                                ),
-                                1
-                            )
-                        )
-
-                        manual_floor_height = st.number_input(
-                            "Typical Floor Height (m)",
-                            min_value=0.0,
-                            value=safe_float(
-                                architecture.get(
-                                    "floor_height_m",
-                                    3.0
-                                ),
-                                3.0
-                            ),
-                            step=0.1
-                        )
-
-                    manual_data = {
-                        "verified_length_m": manual_length,
-                        "verified_width_m": manual_width,
-                        "floors": manual_floors,
-                        "floor_height_m": manual_floor_height
-                    }
-
-                    geometry = create_geometry_summary(
-                        result,
-                        manual_data
-                    )
-
-                    # ----------------------------------------
-                    # COUNTS
-                    # ----------------------------------------
-
-                    counts = geometry.get(
-                        "counts",
-                        {}
-                    )
-
-                    st.subheader(
-                        "📊 Detected Geometry Summary"
-                    )
-
-                    c1, c2, c3, c4 = st.columns(4)
-
-                    c1.metric(
-                        "Wall Candidates",
-                        counts.get(
-                            "walls",
-                            0
-                        )
-                    )
-
-                    c2.metric(
-                        "Door Candidates",
-                        counts.get(
-                            "doors",
-                            0
-                        )
-                    )
-
-                    c3.metric(
-                        "Window Candidates",
-                        counts.get(
-                            "windows",
-                            0
-                        )
-                    )
-
-                    c4.metric(
-                        "Dimension Objects",
-                        counts.get(
-                            "dimensions",
-                            0
-                        )
-                    )
-
-                    c1, c2, c3, c4 = st.columns(4)
-
-                    c1.metric(
-                        "Grid Candidates",
-                        counts.get(
-                            "grids",
-                            0
-                        )
-                    )
-
-                    c2.metric(
-                        "Stair Candidates",
-                        counts.get(
-                            "stairs",
-                            0
-                        )
-                    )
-
-                    c3.metric(
-                        "Column Candidates",
-                        counts.get(
-                            "column_candidates",
-                            0
-                        )
-                    )
-
-                    c4.metric(
-                        "Text Objects",
-                        counts.get(
-                            "text_objects",
-                            0
-                        )
-                    )
-
-                    # ----------------------------------------
-                    # WALL DATA
-                    # ----------------------------------------
-
-                    st.divider()
-
-                    st.subheader(
-                        "🧱 Wall Geometry"
-                    )
-
-                    walls = geometry.get(
-                        "walls",
-                        []
-                    )
-
-                    if walls:
-
-                        wall_rows = []
-
-                        for index, wall in enumerate(
-                            walls[:500],
-                            start=1
-                        ):
-
-                            wall_rows.append({
-                                "ID": f"W-{index:03d}",
-                                "Layer": wall.get(
-                                    "layer",
-                                    ""
-                                ),
-                                "Type": wall.get(
-                                    "type",
-                                    ""
-                                ),
-                                "Length": round(
-                                    safe_float(
-                                        wall.get(
-                                            "length",
-                                            0
-                                        )
-                                    ),
-                                    3
-                                )
-                            })
-
-                        wall_df = pd.DataFrame(
-                            wall_rows
-                        )
-
-                        st.dataframe(
-                            wall_df,
-                            use_container_width=True,
-                            hide_index=True
-                        )
-
-                    else:
-
-                        st.warning(
-                            "No wall objects were confidently "
-                            "identified from layer names."
-                        )
-
-                    # ----------------------------------------
-                    # OPENING CANDIDATES
-                    # ----------------------------------------
-
-                    st.subheader(
-                        "🚪 Opening Candidates"
-                    )
-
-                    opening_rows = []
-
-                    for index, item in enumerate(
-                        geometry.get(
-                            "doors",
-                            []
-                        ),
-                        start=1
-                    ):
-
-                        opening_rows.append({
-                            "ID": f"D-{index:03d}",
-                            "Type": "DOOR CANDIDATE",
-                            "Layer": item.get(
-                                "layer",
-                                ""
-                            ),
-                            "Entity": item.get(
-                                "type",
-                                ""
-                            )
-                        })
-
-                    window_start = len(
-                        opening_rows
-                    ) + 1
-
-                    for index, item in enumerate(
-                        geometry.get(
-                            "windows",
-                            []
-                        ),
-                        start=window_start
-                    ):
-
-                        opening_rows.append({
-                            "ID": f"W-{index:03d}",
-                            "Type": "WINDOW CANDIDATE",
-                            "Layer": item.get(
-                                "layer",
-                                ""
-                            ),
-                            "Entity": item.get(
-                                "type",
-                                ""
-                            )
-                        })
-
-                    if opening_rows:
-
-                        st.dataframe(
-                            pd.DataFrame(
-                                opening_rows
-                            ),
-                            use_container_width=True,
-                            hide_index=True
-                        )
-
-                    else:
-
-                        st.info(
-                            "No opening candidates detected."
-                        )
-
-                    # ----------------------------------------
-                    # TEXT / ROOM INFORMATION
-                    # ----------------------------------------
-
-                    st.subheader(
-                        "📝 Architectural Text"
-                    )
-
-                    text_objects = geometry.get(
-                        "text_objects",
-                        []
-                    )
-
-                    text_rows = []
-
-                    for index, item in enumerate(
-                        text_objects[:500],
-                        start=1
-                    ):
-
-                        text_rows.append({
-                            "ID": f"T-{index:03d}",
-                            "Layer": item.get(
-                                "layer",
-                                ""
-                            ),
-                            "Text": item.get(
-                                "text",
-                                ""
-                            )
-                        })
-
-                    if text_rows:
-
-                        st.dataframe(
-                            pd.DataFrame(
-                                text_rows
-                            ),
-                            use_container_width=True,
-                            hide_index=True
-                        )
-
-                    else:
-
-                        st.info(
-                            "No readable text objects detected."
-                        )
-
-                    # ----------------------------------------
-                    # STRUCTURAL CANDIDATES
-                    # ----------------------------------------
-
-                    st.divider()
-
-                    st.subheader(
-                        "🏢 Structural Candidates"
-                    )
-
-                    st.warning(
-                        "Column candidates are only architectural "
-                        "geometry candidates. They are NOT approved "
-                        "structural columns."
-                    )
-
-                    column_candidates = geometry.get(
-                        "column_candidates",
-                        []
-                    )
-
-                    if column_candidates:
-
-                        candidate_rows = []
-
-                        for index, item in enumerate(
-                            column_candidates[:500],
-                            start=1
-                        ):
-
-                            candidate_rows.append({
-                                "ID": f"CC-{index:03d}",
-                                "Layer": item.get(
-                                    "layer",
-                                    ""
-                                ),
-                                "Entity": item.get(
-                                    "type",
-                                    ""
-                                ),
-                                "Status": "REVIEW REQUIRED"
-                            })
-
-                        st.dataframe(
-                            pd.DataFrame(
-                                candidate_rows
-                            ),
-                            use_container_width=True,
-                            hide_index=True
-                        )
-
-                    else:
-
-                        st.info(
-                            "No column candidates detected."
-                        )
-
-                    # ----------------------------------------
-                    # ENGINEER REVIEW
-                    # ----------------------------------------
-
-                    st.divider()
-
-                    st.subheader(
-                        "👷 Engineer Geometry Review"
-                    )
-
-                    geometry_status = st.selectbox(
-                        "Geometry Review Status",
-                        [
-                            "PENDING REVIEW",
-                            "GEOMETRY ACCEPTED",
-                            "MODIFICATION REQUIRED",
-                            "REJECTED"
-                        ]
-                    )
-
-                    review_notes = st.text_area(
-                        "Geometry Review Notes",
-                        placeholder=(
-                            "Check walls, dimensions, staircase, "
-                            "openings, room arrangement and CAD layers."
-                        )
-                    )
-
-                    geometry[
-                        "review_status"
-                    ] = geometry_status
-
-                    geometry[
-                        "review_notes"
-                    ] = review_notes
-
-                    geometry[
-                        "reviewed_at"
-                    ] = datetime.now().isoformat()
-
-                    # ----------------------------------------
-                    # SAVE
-                    # ----------------------------------------
-
-                    if st.button(
-                        "💾 SAVE EXTRACTED GEOMETRY",
-                        type="primary",
-                        use_container_width=True
-                    ):
-
-                        st.session_state.architecture_geometry = geometry
-
-                        st.session_state.architecture_plan[
-                            "geometry_extraction"
-                        ] = "COMPLETED"
-
-                        st.session_state.architecture_plan[
-                            "geometry_review"
-                        ] = geometry_status
-
-                        st.success(
-                            "Architecture geometry saved successfully."
-                        )
-
-                    # ----------------------------------------
-                    # DOWNLOAD
-                    # ----------------------------------------
-
-                    st.download_button(
-                        "⬇️ Download Geometry JSON",
-                        data=json_bytes(
-                            geometry
-                        ),
-                        file_name=(
-                            "RAZA_ARCHITECTURE_GEOMETRY_BUILD24.json"
-                        ),
-                        mime="application/json",
-                        use_container_width=True
-                    )
-
-                    # ----------------------------------------
-                    # CSV EXPORT
-                    # ----------------------------------------
-
-                    all_entities = result.get(
-                        "entities",
-                        []
-                    )
-
-                    if all_entities:
-
-                        entity_df = pd.DataFrame(
-                            all_entities
-                        )
-
-                        csv_data = entity_df.to_csv(
-                            index=False
-                        ).encode(
-                            "utf-8"
-                        )
-
-                        st.download_button(
-                            "⬇️ Download Extracted CAD Entities CSV",
-                            data=csv_data,
-                            file_name=(
-                                "RAZA_CAD_ENTITIES_BUILD24.csv"
-                            ),
-                            mime="text/csv",
-                            use_container_width=True
-                        )
-
-                else:
-
-                    st.error(
-                        "DXF could not be read."
-                    )
-
-                    st.code(
-                        result.get(
-                            "error",
-                            "Unknown DXF error"
-                        )
-                    )
-
-            # ------------------------------------------------
-            # IMAGE
-            # ------------------------------------------------
-
-            elif current_type in [
-                "png",
-                "jpg",
-                "jpeg"
-            ]:
-
-                st.subheader(
-                    "🖼️ Architecture Image Reader"
-                )
-
-                st.image(
-                    uploaded_file,
-                    caption=uploaded_file.name,
-                    use_container_width=True
-                )
-
-                st.warning(
-                    "Image geometry extraction is not automatically "
-                    "treated as dimensionally reliable. Use the image "
-                    "for visual review and enter verified dimensions "
-                    "before structural modelling."
-                )
-
-                c1, c2, c3 = st.columns(3)
-
-                with c1:
-
-                    image_length = st.number_input(
-                        "Verified Length (m)",
-                        min_value=0.0,
-                        value=0.0,
-                        step=0.1
-                    )
-
-                with c2:
-
-                    image_width = st.number_input(
-                        "Verified Width (m)",
-                        min_value=0.0,
-                        value=0.0,
-                        step=0.1
-                    )
-
-                with c3:
-
-                    image_scale = st.selectbox(
-                        "Known Drawing Scale",
-                        [
-                            "Unknown",
-                            "1:20",
-                            "1:50",
-                            "1:100",
-                            "1:200"
-                        ]
-                    )
-
-                image_geometry = {
-                    "source": "IMAGE",
-                    "file_name": uploaded_file.name,
-                    "verified_length_m": image_length,
-                    "verified_width_m": image_width,
-                    "drawing_scale": image_scale,
-                    "review_status": "PENDING REVIEW",
-                    "created_at": datetime.now().isoformat()
-                }
-
-                if st.button(
-                    "💾 SAVE IMAGE GEOMETRY DATA",
-                    type="primary"
-                ):
-
-                    st.session_state.architecture_geometry = (
-                        image_geometry
-                    )
-
-                    st.session_state.architecture_plan[
-                        "geometry_extraction"
-                    ] = "IMAGE REVIEW"
-
-                    st.success(
-                        "Image geometry data saved."
-                    )
-
-                st.download_button(
-                    "⬇️ Download Image Geometry JSON",
-                    data=json_bytes(
-                        image_geometry
-                    ),
-                    file_name=(
-                        "RAZA_IMAGE_GEOMETRY_BUILD24.json"
-                    ),
-                    mime="application/json"
-                )
-
-            # ------------------------------------------------
-            # PDF
-            # ------------------------------------------------
-
-            elif current_type == "pdf":
-
-                st.subheader(
-                    "📄 Architecture PDF Reader"
-                )
-
-                st.success(
-                    "PDF architecture file received."
-                )
-
-                st.download_button(
-                    "⬇️ Download PDF",
-                    data=file_bytes,
-                    file_name=uploaded_file.name,
-                    mime="application/pdf"
-                )
-
-                st.warning(
-                    "PDF geometry extraction requires PDF-specific "
-                    "vector/text parsing. For the most reliable CAD "
-                    "geometry extraction in this Android workflow, "
-                    "export the architectural drawing to DXF and "
-                    "use the DXF reader."
-                )
-
-                pdf_geometry = {
-                    "source": "PDF",
-                    "file_name": uploaded_file.name,
-                    "status": "RECEIVED",
-                    "geometry_status": "PENDING VECTOR EXTRACTION",
-                    "created_at": datetime.now().isoformat()
-                }
-
-                st.session_state.architecture_geometry = (
-                    pdf_geometry
-                )
-
-            # ------------------------------------------------
-            # DWG
-            # ------------------------------------------------
-
-            elif current_type == "dwg":
-
-                st.subheader(
-                    "📐 DWG Architecture Plan"
-                )
-
-                st.warning(
-                    "DWG file received, but direct DWG parsing is "
-                    "runtime-dependent. For reliable automatic "
-                    "geometry extraction, convert/save the CAD plan "
-                    "as DXF and upload the DXF."
-                )
-
-                dwg_geometry = {
-                    "source": "DWG",
-                    "file_name": uploaded_file.name,
-                    "status": "RECEIVED",
-                    "recommended_conversion": "DXF",
-                    "created_at": datetime.now().isoformat()
-                }
-
-                st.session_state.architecture_geometry = (
-                    dwg_geometry
-                )
-
-        # ----------------------------------------------------
-        # EXISTING GEOMETRY
-        # ----------------------------------------------------
-
-        if st.session_state.architecture_geometry:
-
-            st.divider()
-
-            st.subheader(
-                "📦 Saved Architecture Geometry"
-            )
-
-            saved_geometry = (
-                st.session_state.architecture_geometry
-            )
-
-            if "counts" in saved_geometry:
-
-                counts = saved_geometry[
-                    "counts"
-                ]
-
-                summary_df = pd.DataFrame([
-                    {
-                        "Element": "Walls",
-                        "Count": counts.get(
-                            "walls",
-                            0
-                        )
-                    },
-                    {
-                        "Element": "Doors",
-                        "Count": counts.get(
-                            "doors",
-                            0
-                        )
-                    },
-                    {
-                        "Element": "Windows",
-                        "Count": counts.get(
-                            "windows",
-                            0
-                        )
-                    },
-                    {
-                        "Element": "Dimensions",
-                        "Count": counts.get(
-                            "dimensions",
-                            0
-                        )
-                    },
-                    {
-                        "Element": "Grid",
-                        "Count": counts.get(
-                            "grids",
-                            0
-                        )
-                    },
-                    {
-                        "Element": "Stair",
-                        "Count": counts.get(
-                            "stairs",
-                            0
-                        )
-                    },
-                    {
-                        "Element": "Column Candidates",
-                        "Count": counts.get(
-                            "column_candidates",
-                            0
-                        )
-                    }
-                ])
-
-                st.dataframe(
-                    summary_df,
-                    use_container_width=True,
-                    hide_index=True
-                )
-
-            st.json(
-                {
-                    "source": saved_geometry.get(
-                        "source",
-                        "UNKNOWN"
-                    ),
-                    "review_status": saved_geometry.get(
-                        "review_status",
-                        "NOT SET"
-                    )
-                }
-            )
-
-            st.download_button(
-                "⬇️ Download Saved Architecture Geometry",
-                data=json_bytes(
-                    saved_geometry
-                ),
-                file_name=(
-                    "RAZA_SAVED_ARCHITECTURE_GEOMETRY_BUILD24.json"
-                ),
-                mime="application/json",
-                use_container_width=True
-            )
-
-        # ----------------------------------------------------
-        # WORKFLOW
-        # ----------------------------------------------------
-
-        st.divider()
-
-        st.subheader(
-            "🔄 Architecture-to-Structure Workflow"
-        )
-
-        workflow = pd.DataFrame({
-            "Stage": [
-                "Architecture Upload",
-                "Geometry Extraction",
-                "Engineer Geometry Review",
-                "Structural Grid Proposal",
-                "Column Proposal",
-                "Beam Proposal",
-                "Load Path",
-                "Structural Model",
-                "Analysis",
-                "RCC Design"
-            ],
-            "Build": [
-                "23",
-                "24",
-                "24",
-                "25",
-                "25",
-                "25",
-                "26+",
-                "Existing",
-                "Existing",
-                "Existing"
-            ],
-            "Status": [
-                "DONE",
-                "CURRENT",
-                "CURRENT",
-                "NEXT",
-                "NEXT",
-                "NEXT",
-                "PENDING",
-                "AVAILABLE",
-                "AVAILABLE",
-                "AVAILABLE"
-            ]
-        })
-
-        st.dataframe(
-            workflow,
-            use_container_width=True,
-            hide_index=True
-        )
-
-        st.success(
-            "BUILD 24 Architecture Geometry Reader completed."
-        )
-
         st.warning(
-            "Engineering disclaimer: detected architectural "
-            "geometry is not a structural design. All geometry, "
-            "grid, column positions, loads and structural members "
-            "must be reviewed and approved by a qualified structural engineer."
+            "No architecture geometry found. "
+            "Complete BUILD 24 first."
         )
 
 
@@ -1539,79 +1510,20 @@ elif module == "🏠 BUILD 23 — Architecture Plan":
         "🏠 BUILD 23 — Architecture Plan"
     )
 
-    st.info(
-        "Architecture input management."
-    )
-
-    uploaded = st.file_uploader(
-        "Upload Architecture Plan",
-        type=[
-            "pdf",
-            "png",
-            "jpg",
-            "jpeg",
-            "dxf",
-            "dwg"
-        ]
-    )
-
-    if uploaded:
-
-        extension = get_extension(
-            uploaded.name
-        )
-
-        st.session_state.architecture_plan = {
-            "file_name": uploaded.name,
-            "file_type": extension.upper(),
-            "file_size_kb": round(
-                uploaded.size / 1024,
-                2
-            ),
-            "uploaded_at": datetime.now().isoformat(),
-            "status": "UPLOADED",
-            "engineer_approval": "PENDING",
-            "geometry_extraction": "PENDING"
-        }
+    if st.session_state.architecture_plan:
 
         st.success(
-            "Architecture plan uploaded."
+            "Architecture plan is registered."
         )
-
-        if extension in [
-            "png",
-            "jpg",
-            "jpeg"
-        ]:
-
-            st.image(
-                uploaded,
-                use_container_width=True
-            )
-
-        elif extension == "pdf":
-
-            st.download_button(
-                "Download PDF",
-                data=uploaded.getvalue(),
-                file_name=uploaded.name,
-                mime="application/pdf"
-            )
-
-        elif extension == "dxf":
-
-            st.success(
-                "DXF uploaded. Open BUILD 24 for geometry extraction."
-            )
-
-        elif extension == "dwg":
-
-            st.warning(
-                "DWG uploaded. DXF is recommended for automatic geometry extraction."
-            )
 
         st.json(
             st.session_state.architecture_plan
+        )
+
+    else:
+
+        st.warning(
+            "No architecture plan uploaded."
         )
 
 
@@ -1625,52 +1537,38 @@ elif module == "📊 Dashboard":
         "📊 Project Dashboard"
     )
 
-    architecture = (
-        st.session_state.architecture_plan
-    )
-
-    geometry = (
-        st.session_state.architecture_geometry
+    proposal = (
+        st.session_state.structural_proposal
     )
 
     c1, c2, c3, c4 = st.columns(4)
 
     c1.metric(
         "Architecture",
-        architecture.get(
-            "status",
-            "NOT UPLOADED"
-        )
+        "READY"
+        if st.session_state.architecture_plan
+        else "PENDING"
     )
 
     c2.metric(
         "Geometry",
-        (
-            "READY"
-            if geometry
-            else
-            "PENDING"
-        )
+        "READY"
+        if st.session_state.architecture_geometry
+        else "PENDING"
     )
 
     c3.metric(
-        "Structural Model",
-        (
-            "READY"
-            if st.session_state.structural_model
-            else
-            "PENDING"
-        )
+        "Structural Proposal",
+        "READY"
+        if proposal
+        else "PENDING"
     )
 
     c4.metric(
-        "Analysis",
-        (
-            "READY"
-            if st.session_state.analysis_results
-            else
-            "PENDING"
-        )
+        "Structural Model",
+        "READY"
+        if st.session_state.structural_model
+        else "PENDING"
     )
 
     st.divider()
@@ -1681,8 +1579,8 @@ elif module == "📊 Dashboard":
 
     st.write(
         "Architecture → Geometry → Structural Proposal → "
-        "Structural Model → Loads → Analysis → RCC → Foundation "
-        "→ Drawings → BBS → BOQ → Report"
+        "Engineer Approval → Structural Model → Loads → "
+        "Analysis → RCC → Foundation → Drawings → BBS → BOQ"
     )
 
 
@@ -1725,7 +1623,10 @@ elif module == "📁 Project":
                 field,
                 min_value=1,
                 value=safe_int(
-                    project.get(field, 1),
+                    project.get(
+                        field,
+                        1
+                    ),
                     1
                 )
             )
@@ -1741,7 +1642,10 @@ elif module == "📁 Project":
                 field,
                 min_value=0.0,
                 value=safe_float(
-                    project.get(field, 0)
+                    project.get(
+                        field,
+                        0
+                    )
                 )
             )
 
@@ -1762,7 +1666,7 @@ elif module == "📁 Project":
     st.session_state.project = project
 
     st.success(
-        "Project information saved in session."
+        "Project data updated."
     )
 
 
@@ -1884,12 +1788,18 @@ elif module == "⚖️ Load Engine":
         value=2.0
     )
 
-    self_weight = t / 1000 * 25
+    self_weight = (
+        t / 1000
+    ) * 25
 
-    dead = self_weight + finish
+    dead = (
+        self_weight +
+        finish
+    )
 
-    factored = 1.5 * (
-        dead + live
+    factored = (
+        1.5 *
+        (dead + live)
     )
 
     c1, c2, c3 = st.columns(3)
@@ -1928,87 +1838,97 @@ elif module == "🏗️ Structural Model":
         "🏗️ Structural Model"
     )
 
-    nx = st.number_input(
-        "X Grid Lines",
-        min_value=2,
-        value=4
+    proposal = (
+        st.session_state.structural_proposal
     )
 
-    ny = st.number_input(
-        "Y Grid Lines",
-        min_value=2,
-        value=4
-    )
-
-    sx = st.number_input(
-        "X Spacing (m)",
-        min_value=1.0,
-        value=4.0
-    )
-
-    sy = st.number_input(
-        "Y Spacing (m)",
-        min_value=1.0,
-        value=4.0
-    )
-
-    floors = st.number_input(
-        "Storeys",
-        min_value=1,
-        value=safe_int(
-            st.session_state.project.get(
-                "Number of Storeys",
-                1
-            ),
-            1
-        )
-    )
-
-    if st.button(
-        "Generate Structural Model",
-        type="primary"
-    ):
-
-        nodes = []
-
-        for z in range(
-            floors + 1
-        ):
-
-            for j in range(ny):
-
-                for i in range(nx):
-
-                    nodes.append({
-                        "id": len(nodes) + 1,
-                        "x": i * sx,
-                        "y": j * sy,
-                        "z": z * 3.0
-                    })
-
-        st.session_state.structural_model = {
-            "nodes": nodes,
-            "grid_x": nx,
-            "grid_y": ny,
-            "spacing_x": sx,
-            "spacing_y": sy,
-            "storeys": floors
-        }
+    if proposal:
 
         st.success(
-            f"{len(nodes)} nodes generated."
+            "BUILD 25 structural proposal available."
         )
 
-    if st.session_state.structural_model:
+        if proposal.get(
+            "engineer_approval"
+        ) == "APPROVED FOR STRUCTURAL MODEL":
 
-        st.dataframe(
-            pd.DataFrame(
-                st.session_state.structural_model[
-                    "nodes"
-                ]
-            ).head(100),
-            use_container_width=True,
-            hide_index=True
+            if st.session_state.structural_model:
+
+                model = (
+                    st.session_state.structural_model
+                )
+
+                c1, c2, c3, c4 = st.columns(4)
+
+                c1.metric(
+                    "Nodes",
+                    len(
+                        model.get(
+                            "nodes",
+                            []
+                        )
+                    )
+                )
+
+                c2.metric(
+                    "Columns",
+                    len(
+                        model.get(
+                            "columns",
+                            []
+                        )
+                    )
+                )
+
+                c3.metric(
+                    "Beams",
+                    len(
+                        model.get(
+                            "beams",
+                            []
+                        )
+                    )
+                )
+
+                c4.metric(
+                    "Slabs",
+                    len(
+                        model.get(
+                            "slabs",
+                            []
+                        )
+                    )
+                )
+
+                st.dataframe(
+                    pd.DataFrame(
+                        model.get(
+                            "nodes",
+                            []
+                        )
+                    ).head(100),
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            else:
+
+                st.info(
+                    "Approved proposal exists. "
+                    "Create the structural model from BUILD 25."
+                )
+
+        else:
+
+            st.warning(
+                "Structural model is locked until engineer "
+                "approval of BUILD 25 proposal."
+            )
+
+    else:
+
+        st.warning(
+            "Generate BUILD 25 proposal first."
         )
 
 
@@ -2022,10 +1942,14 @@ elif module == "📐 Analysis Engine":
         "📐 Analysis Engine"
     )
 
-    if not st.session_state.structural_model:
+    model = (
+        st.session_state.structural_model
+    )
+
+    if not model:
 
         st.warning(
-            "Generate structural model first."
+            "Structural model is not available."
         )
 
     else:
@@ -2044,8 +1968,9 @@ elif module == "📐 Analysis Engine":
             )
         )
 
-        factored = 1.5 * (
-            dl + ll
+        factored = (
+            1.5 *
+            (dl + ll)
         )
 
         st.metric(
@@ -2057,16 +1982,18 @@ elif module == "📐 Analysis Engine":
             "dead_load": dl,
             "live_load": ll,
             "factored_load": factored,
+            "model_source": "BUILD 25",
             "status": "PRELIMINARY"
         }
 
         st.warning(
-            "Preliminary analysis framework only."
+            "This remains a preliminary analysis framework, "
+            "not a full FEM solver."
         )
 
 
 # ============================================================
-# BEAM
+# RCC BEAM
 # ============================================================
 
 elif module == "🔩 RCC Beam Design":
@@ -2105,15 +2032,28 @@ elif module == "🔩 RCC Beam Design":
         value=100.0
     )
 
-    d = D - cover - 8 - bar / 2
+    d = (
+        D -
+        cover -
+        8 -
+        bar / 2
+    )
 
     Ast = (
         Mu * 1e6 /
-        (0.87 * 500 * 0.9 * d)
+        (
+            0.87 *
+            500 *
+            0.9 *
+            d
+        )
     )
 
     Ast_min = (
-        0.85 * b * d / 500
+        0.85 *
+        b *
+        d /
+        500
     )
 
     Ast_req = max(
@@ -2124,20 +2064,24 @@ elif module == "🔩 RCC Beam Design":
     n = max(
         2,
         math.ceil(
-            Ast_req / bar_area(bar)
+            Ast_req /
+            bar_area(bar)
         )
     )
 
     Ast_provided = (
-        n * bar_area(bar)
+        n *
+        bar_area(bar)
     )
 
-    st.metric(
+    c1, c2 = st.columns(2)
+
+    c1.metric(
         "Required Ast",
         f"{Ast_req:.1f} mm²"
     )
 
-    st.metric(
+    c2.metric(
         "Provided Ast",
         f"{Ast_provided:.1f} mm²"
     )
@@ -2153,7 +2097,7 @@ elif module == "🔩 RCC Beam Design":
 
 
 # ============================================================
-# SLAB
+# RCC SLAB
 # ============================================================
 
 elif module == "🟫 RCC Slab Design":
@@ -2200,7 +2144,7 @@ elif module == "🟫 RCC Slab Design":
 
 
 # ============================================================
-# COLUMN
+# RCC COLUMN
 # ============================================================
 
 elif module == "🏢 RCC Column Design":
@@ -2233,9 +2177,14 @@ elif module == "🏢 RCC Column Design":
         value=16.0
     )
 
-    Ag = b * D
+    Ag = (
+        b * D
+    )
 
-    Ast = bars * bar_area(dia)
+    Ast = (
+        bars *
+        bar_area(dia)
+    )
 
     st.metric(
         "Gross Area",
@@ -2277,18 +2226,23 @@ elif module == "⬛ Foundation Design":
         value=150.0
     )
 
-    area = P / sbc
+    area = (
+        P /
+        sbc
+    )
 
     side = math.sqrt(
         area
     )
 
-    st.metric(
+    c1, c2 = st.columns(2)
+
+    c1.metric(
         "Required Area",
         f"{area:.2f} m²"
     )
 
-    st.metric(
+    c2.metric(
         "Equivalent Square",
         f"{side:.2f} m"
     )
@@ -2302,13 +2256,17 @@ elif module == "⬛ Foundation Design":
 
 
 # ============================================================
-# SAFETY
+# SAFETY & QC
 # ============================================================
 
 elif module == "🛡️ Safety & QC":
 
     st.header(
         "🛡️ Safety & QC"
+    )
+
+    proposal = (
+        st.session_state.structural_proposal
     )
 
     checks = [
@@ -2329,18 +2287,29 @@ elif module == "🛡️ Safety & QC":
             )
         },
         {
-            "Check": "Structural Model",
+            "Check": "Structural Proposal",
             "Status": (
                 "PASS"
-                if st.session_state.structural_model
+                if proposal
                 else "MISSING"
             )
         },
         {
-            "Check": "Load Data",
+            "Check": "Engineer Approval",
             "Status": (
                 "PASS"
-                if st.session_state.load_data
+                if proposal.get(
+                    "engineer_approval"
+                ) ==
+                "APPROVED FOR STRUCTURAL MODEL"
+                else "REVIEW"
+            )
+        },
+        {
+            "Check": "Structural Model",
+            "Status": (
+                "PASS"
+                if st.session_state.structural_model
                 else "MISSING"
             )
         },
@@ -2355,14 +2324,27 @@ elif module == "🛡️ Safety & QC":
     ]
 
     st.dataframe(
-        pd.DataFrame(checks),
+        pd.DataFrame(
+            checks
+        ),
         use_container_width=True,
         hide_index=True
     )
 
-    st.warning(
-        "Automated QC is not a structural safety certificate."
-    )
+    if all(
+        x["Status"] == "PASS"
+        for x in checks
+    ):
+
+        st.success(
+            "GREEN - Basic workflow QC passed."
+        )
+
+    else:
+
+        st.warning(
+            "AMBER/RED - Further engineering review required."
+        )
 
     st.session_state.safety_qc = {
         "checks": checks,
@@ -2382,7 +2364,7 @@ else:
 
     st.info(
         "This module remains part of the RAZA Structural "
-        "Automation workflow. Its project data is retained "
+        "Automation workflow. Existing project data is retained "
         "through session state."
     )
 
@@ -2397,7 +2379,7 @@ else:
         else:
 
             st.info(
-                "BBS data is not generated yet."
+                "BBS data not generated yet."
             )
 
     elif module == "📦 BOQ & Quantity":
@@ -2411,39 +2393,12 @@ else:
         else:
 
             st.info(
-                "BOQ data is not generated yet."
+                "BOQ data not generated yet."
             )
 
     elif module == "📑 Final Structural Report":
 
         st.info(
             "Final report will use project, architecture, "
-            "geometry, analysis, RCC, foundation, QC, BBS "
-            "and BOQ data."
-        )
-
-    else:
-
-        st.info(
-            "Open the relevant module to work with its data."
-        )
-
-
-# ============================================================
-# FOOTER
-# ============================================================
-
-st.divider()
-
-st.caption(
-    "RAZA CONSULTANCY ASSOCIATES — SHIVPUR VARANASI"
-)
-
-st.caption(
-    "RAZA STRUCTURAL AUTOMATION | BUILD 24"
-)
-
-st.caption(
-    "Automated architectural geometry is preliminary. "
-    "All structural decisions require qualified engineer review and approval."
-                )
+            "geometry, proposal, analysis, RCC, foundation, "
+            "QC, BBS and BO
