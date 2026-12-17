@@ -25,7 +25,7 @@ STATE_KEYS = [
     "foundation_design", "safety_qc", "bbs_data", "boq_data",
     "architecture_plan", "architecture_geometry", "structural_proposal",
     "dxf_data", "drawing_sheets", "drawing_package", "model_drawings",
-    "graphical_drawings", "cad_drawings",
+    "graphical_drawings", "cad_drawings", "architecture_extraction",
 ]
 
 for key in STATE_KEYS:
@@ -113,6 +113,113 @@ def material_defaults():
         },
     }
 
+
+def dxf_extract_geometry(file_bytes):
+    """Read common DXF entities and create editable geometry metadata."""
+    result = {
+        "status": "FAILED",
+        "entity_counts": {},
+        "layers": [],
+        "lines": [],
+        "polylines": [],
+        "texts": [],
+        "inferred_boundary": None,
+        "inferred_dimensions_m": None,
+        "warnings": [],
+    }
+    if not EZDXF_AVAILABLE:
+        result["warnings"].append("ezdxf is not available in the deployment environment.")
+        return result
+    try:
+        doc = ezdxf.read(BytesIO(file_bytes))
+        msp = doc.modelspace()
+        counts = {}
+        layers = set()
+        xs = []
+        ys = []
+        for entity in msp:
+            typ = entity.dxftype()
+            counts[typ] = counts.get(typ, 0) + 1
+            layer = getattr(entity.dxf, "layer", "0")
+            layers.add(layer)
+            if typ == "LINE":
+                start = entity.dxf.start
+                end = entity.dxf.end
+                x1, y1 = float(start.x), float(start.y)
+                x2, y2 = float(end.x), float(end.y)
+                result["lines"].append({"layer": layer, "x1": x1, "y1": y1, "x2": x2, "y2": y2})
+                xs.extend([x1, x2])
+                ys.extend([y1, y2])
+            elif typ in ("LWPOLYLINE", "POLYLINE"):
+                pts = []
+                try:
+                    if typ == "LWPOLYLINE":
+                        pts = [(float(p[0]), float(p[1])) for p in entity.get_points("xy")]
+                    else:
+                        pts = [(float(v.dxf.location.x), float(v.dxf.location.y)) for v in entity.vertices]
+                except Exception:
+                    pts = []
+                if pts:
+                    result["polylines"].append({"layer": layer, "points": pts, "closed": bool(getattr(entity, "closed", False))})
+                    xs.extend([p[0] for p in pts])
+                    ys.extend([p[1] for p in pts])
+            elif typ in ("TEXT", "MTEXT"):
+                try:
+                    text_value = entity.dxf.text if typ == "TEXT" else entity.text
+                except Exception:
+                    text_value = ""
+                try:
+                    ins = entity.dxf.insert
+                    tx, ty = float(ins.x), float(ins.y)
+                except Exception:
+                    tx, ty = 0.0, 0.0
+                result["texts"].append({"layer": layer, "text": str(text_value), "x": tx, "y": ty})
+        result["entity_counts"] = counts
+        result["layers"] = sorted(layers)
+        if xs and ys:
+            xmin, xmax = min(xs), max(xs)
+            ymin, ymax = min(ys), max(ys)
+            dx = xmax - xmin
+            dy = ymax - ymin
+            result["inferred_boundary"] = {
+                "xmin": round(xmin, 3), "ymin": round(ymin, 3),
+                "xmax": round(xmax, 3), "ymax": round(ymax, 3),
+            }
+            result["inferred_dimensions_m"] = {"length_x": round(dx, 3), "width_y": round(dy, 3)}
+            if dx <= 0 or dy <= 0:
+                result["warnings"].append("DXF extents are not a valid 2D building rectangle.")
+        else:
+            result["warnings"].append("No LINE/POLYLINE geometry was found in modelspace.")
+        if not result["lines"] and not result["polylines"]:
+            result["warnings"].append("No usable wall/grid geometry was extracted.")
+        result["status"] = "EXTRACTED"
+        return result
+    except Exception as exc:
+        result["warnings"].append(f"DXF read error: {exc}")
+        return result
+
+
+def architecture_geometry_preview(extraction):
+    lines = extraction.get("lines", [])
+    polys = extraction.get("polylines", [])
+    rows = []
+    for i, item in enumerate(lines[:200], 1):
+        rows.append({
+            "type": "LINE", "id": i, "layer": item.get("layer", ""),
+            "x1": round(item.get("x1", 0), 3), "y1": round(item.get("y1", 0), 3),
+            "x2": round(item.get("x2", 0), 3), "y2": round(item.get("y2", 0), 3),
+        })
+    offset = len(rows)
+    for j, item in enumerate(polys[:100], 1):
+        pts = item.get("points", [])
+        if len(pts) >= 2:
+            rows.append({
+                "type": "POLYLINE", "id": offset + j, "layer": item.get("layer", ""),
+                "x1": round(pts[0][0], 3), "y1": round(pts[0][1], 3),
+                "x2": round(pts[-1][0], 3), "y2": round(pts[-1][1], 3),
+            })
+    return pd.DataFrame(rows)
+
 st.title("🏗️ RAZA STRUCTURAL AUTOMATION")
 st.caption("RAZA CONSULTANCY ASSOCIATES — SHIVPUR VARANASI")
 st.info(
@@ -124,6 +231,7 @@ modules = [
     "🏠 BUILD 23 — Architecture Plan",
     "📐 BUILD 24 — Architecture Reader",
     "🏗️ BUILD 25 — Structural Proposal",
+    "🧠 BUILD 26 — Architecture Intelligence",
     "🏠 Dashboard",
     "📋 Project Input",
     "🧱 Material Database",
@@ -164,6 +272,7 @@ if module == "🏠 BUILD 23 — Architecture Plan":
             "size_bytes": uploaded.size,
             "uploaded_at": datetime.now().isoformat(),
             "status": "UPLOADED — ENGINEER VERIFICATION REQUIRED",
+            "content_bytes": uploaded.getvalue(),
         }
         if ext in ["png", "jpg", "jpeg"]:
             st.image(uploaded, caption=uploaded.name, use_container_width=True)
@@ -471,6 +580,100 @@ elif module == "🏗️ BUILD 25 — Structural Proposal":
                     "created_at": datetime.now().isoformat(),
                 }
                 st.success("Structural model created from approved proposal.")
+
+elif module == "🧠 BUILD 26 — Architecture Intelligence":
+    st.header("🧠 BUILD 26 — Architecture Intelligence")
+    st.caption("DXF geometry extraction + editable verification + controlled hand-off to BUILD 25.")
+
+    arch = st.session_state.architecture_plan
+    if not arch:
+        st.error("Upload an architecture plan in BUILD 23 first.")
+        st.stop()
+
+    ext = str(arch.get("extension", "")).lower()
+    if ext == "dxf" and arch.get("content_bytes"):
+        if st.button("🔎 Extract DXF Architecture Geometry", type="primary"):
+            extraction = dxf_extract_geometry(arch["content_bytes"])
+            st.session_state.architecture_extraction = extraction
+            st.success("DXF extraction completed. Review the extracted geometry before using it.")
+    elif ext == "dwg":
+        st.warning("DWG direct parsing is not enabled in this Streamlit build. Export the architectural plan as DXF, then upload the DXF in BUILD 23.")
+    elif ext in ["pdf", "png", "jpg", "jpeg"]:
+        st.info("PDF/image plans are retained as references. Automatic wall/room vectorization is not claimed here; use the verified geometry fields in BUILD 24.")
+    else:
+        st.info("No supported geometry extraction source is available.")
+
+    extraction = st.session_state.architecture_extraction
+    if extraction:
+        st.subheader("1. Extraction Summary")
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            st.metric("Status", extraction.get("status", "—"))
+        with c2:
+            st.metric("Layers", len(extraction.get("layers", [])))
+        with c3:
+            counts = extraction.get("entity_counts", {})
+            st.metric("Entities", sum(counts.values()))
+
+        dims = extraction.get("inferred_dimensions_m")
+        if dims:
+            st.success(f"Inferred extents: X = {dims['length_x']:.3f} m, Y = {dims['width_y']:.3f} m. Confirm drawing units before treating these as metres.")
+        if extraction.get("warnings"):
+            for warning in extraction["warnings"]:
+                st.warning(warning)
+
+        st.subheader("2. Layers / Entity Types")
+        st.write("Layers:", ", ".join(extraction.get("layers", [])) or "None")
+        st.dataframe(pd.DataFrame([extraction.get("entity_counts", {})]), use_container_width=True)
+
+        preview = architecture_geometry_preview(extraction)
+        st.subheader("3. Extracted Geometry Preview")
+        if not preview.empty:
+            st.dataframe(preview, use_container_width=True, height=360)
+            st.download_button(
+                "Download Extracted Geometry CSV",
+                preview.to_csv(index=False).encode("utf-8"),
+                "architecture_geometry_BUILD26.csv",
+                "text/csv",
+            )
+        else:
+            st.info("No LINE/POLYLINE preview available.")
+
+        st.subheader("4. Engineer Verification")
+        b = extraction.get("inferred_dimensions_m") or {}
+        default_x = safe_float(b.get("length_x"), safe_float(st.session_state.architecture_geometry.get("length_m"), 12.0))
+        default_y = safe_float(b.get("width_y"), safe_float(st.session_state.architecture_geometry.get("width_m"), 9.0))
+        c1, c2 = st.columns(2)
+        with c1:
+            verified_x = st.number_input("Verified Building X (m)", min_value=0.1, value=max(default_x, 0.1), step=0.1)
+        with c2:
+            verified_y = st.number_input("Verified Building Y (m)", min_value=0.1, value=max(default_y, 0.1), step=0.1)
+        unit_note = st.text_input("Drawing unit / scale note", value="Verify DXF units against architectural dimensions")
+        engineer_ok = st.checkbox("I have checked the extracted geometry against the architectural drawing.")
+        if st.button("✅ Save Verified Architecture Geometry", type="primary"):
+            st.session_state.architecture_geometry = {
+                **st.session_state.architecture_geometry,
+                "length_m": verified_x,
+                "width_m": verified_y,
+                "source": "BUILD 26 DXF extraction + engineer verification",
+                "drawing_unit_note": unit_note,
+                "engineer_verified": engineer_ok,
+                "verified_at": datetime.now().isoformat(),
+            }
+            st.success("Verified architecture geometry saved. BUILD 25 can now use these dimensions.")
+
+        st.subheader("5. Controlled Structural Hand-off")
+        if st.session_state.architecture_geometry.get("engineer_verified"):
+            st.success("Architecture geometry is engineer-verified. Proceed to BUILD 25 for structural proposal generation.")
+            st.info("BUILD 26 does not automatically change walls, rooms, stairs, openings, or the building boundary. Any structural grid change remains an engineer decision.")
+        else:
+            st.warning("Engineer verification is still pending. Do not approve a structural proposal yet.")
+
+        download_json(
+            "Download BUILD 26 Extraction JSON",
+            "architecture_extraction_BUILD26.json",
+            extraction,
+        )
 
 elif module == "🏠 Dashboard":
     st.header("🏠 Project Dashboard")
